@@ -54,7 +54,7 @@
   "devDependencies": {
     "@relayweave/typescript-config": "workspace:*",
     "@relayweave/vitest-config": "workspace:*",
-    "@tanstack/query-core": "5.108.9",
+    "@tanstack/query-core": "5.108.10",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
