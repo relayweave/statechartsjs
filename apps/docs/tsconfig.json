@@ -1,0 +1,29 @@
+{
+  "extends": "@relayweave/typescript-config/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@snippets/*": ["./snippets/*"]
+    }
+  },
+  "exclude": [
+    "node_modules",
+    "snippets/getting-started/quickstart/typo.ts",
+    "snippets/getting-started/quickstart/typo.tsconfig.json"
+  ],
+  "include": [
+    "explorer",
+    "src",
+    "snippets",
+    "test",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
+}

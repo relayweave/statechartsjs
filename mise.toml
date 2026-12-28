@@ -1,0 +1,5 @@
+[tools]
+# Development uses the current Node line (`engines.node`); the packages
+# themselves support Node 22 and later.
+node = "24"
+pnpm = "11.9.0"

@@ -1,0 +1,411 @@
+---
+title: Verification
+description: The @relayweave/statecharts/verification entry point — checks, scenarios, service cases and report functions — with options, return values and errors.
+---
+
+The `@relayweave/statecharts/verification` entry point checks a machine against requirements you write, within bounds you choose, and records scenarios. It runs the machine on a virtual clock with every service replaced by cases you declare. A `bounded` result means no violation was found within the stated scope; it is not a proof. Read [Verification](/docs/concepts/verification) first; for practice, see [Check machines](/docs/guides/check-machines) and [Explore machines](/docs/guides/explore-machines).
+
+```ts
+import {
+  serviceCases,
+  checkMachine,
+  defineCheck,
+  replayCheck,
+  defineScenario,
+  recordScenario,
+  parseVerificationReport,
+  formatVerificationReport,
+} from "@relayweave/statecharts/verification"
+import type {
+  ServiceCases,
+  ServiceCaseOptions,
+  CheckOptions,
+  CheckDefinition,
+  ScenarioOptions,
+  ScenarioDefinition,
+  ScenarioRecording,
+  VerificationStatus,
+  VerificationStep,
+  VerificationService,
+  VerificationInspection,
+  VerificationObservation,
+  VerificationFrame,
+  VerificationReport,
+} from "@relayweave/statecharts/verification"
+```
+
+The entry point exports eight functions and the types above. `ServiceCases` is exported as a type; create instances with `serviceCases`.
+
+## What a run does
+
+- The actor runs with a virtual clock that starts at `0`. Timers fire only when a trace includes a `timer` step.
+- Function actions do not run. `assign` and `raise` still apply, because they are part of the transition.
+- `fromPromise` and `fromCallback` services never execute their code. Each is replaced by the cases you declared with `serviceCases`. A service with no declared cases makes the run `incomplete`.
+- Child machines run for real, under the same rules.
+- Guards, `assign` reducers, `context` and `input` factories, and your invariants are your code and do run.
+- After every operation, all invariants are evaluated against every snapshot published by that operation. The first failing one ends the run for that trace.
+
+## serviceCases
+
+```ts
+function serviceCases<
+  O,
+  I,
+  Em extends EventObject,
+  S extends ActorLogic<O, I, Em>,
+>(
+  source: S,
+  examples: ServiceCaseOptions<O, Em>, // O: the source's output; Em: the events it can send back
+): ServiceCases
+
+interface ServiceCaseOptions<O, Em extends EventObject> {
+  readonly resolve?: readonly O[]
+  readonly reject?: readonly unknown[]
+  readonly emit?: readonly Em[]
+  readonly error?: readonly unknown[]
+  readonly startup?: readonly Em[]
+}
+```
+
+Declares the outcomes a service can produce. `source` is the value returned by `fromPromise` or `fromCallback` (the same object you register or write in `invoke.src`). Cases are matched to invocations by identity of `source`.
+
+| Field     | Applies to | Description                                                                                                             |
+| --------- | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `resolve` | promise    | Values the promise can resolve with. Must be JSON-safe.                                                                 |
+| `reject`  | promise    | Values the promise can reject with. Must be JSON-safe.                                                                  |
+| `emit`    | callback   | Events the service can `sendBack`. Each is checked to be an event object.                                               |
+| `error`   | callback   | Values the service can pass to `sendError`.                                                                             |
+| `startup` | callback   | Events sent synchronously during setup, before the disposer is registered. They are sent every time the service starts. |
+
+Throws `TypeError`:
+
+| Message                                                                         | Cause                                             |
+| ------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `serviceCases: promise sources accept resolve/reject cases, not stream events`  | `emit`, `error` or `startup` given for a promise. |
+| `serviceCases: callback sources accept emit/error cases, not finite completion` | `resolve` or `reject` given for a callback.       |
+| `serviceCases.event: expected an object event`                                  | An `emit` or `startup` item has no string `type`. |
+| `serviceCases.value: …` and related `PATH: expected JSON-safe data`             | A value is not JSON-safe.                         |
+
+## checkMachine
+
+```ts
+function checkMachine<C, E, I, O, Em>(
+  machine: Machine<C, E, I, O, Em>,
+  options: CheckOptions<C, E, I, O>,
+): Promise<VerificationReport<E>>
+```
+
+Explores traces breadth-first from the initial state and returns a report. The promise rejects only for invalid `options` (see [validation](#option-validation)); a failure during exploration becomes an `incomplete` report instead.
+
+### CheckOptions
+
+```ts
+type CheckOptions<C, E, I, O> = {
+  readonly name: string
+  readonly events: readonly E[]
+  readonly services?: readonly ServiceCases[]
+  readonly invariants: Readonly<
+    Record<
+      string,
+      (
+        snapshot: Snapshot<C, unknown, O, E>,
+        observation: VerificationObservation<E>,
+      ) => boolean
+    >
+  >
+  readonly bounds: { readonly depth: number; readonly executions: number }
+  readonly timers?: boolean
+  readonly stop?: boolean
+} & (undefined extends I
+  ? { readonly inputs?: readonly I[] }
+  : { readonly inputs: readonly I[] })
+```
+
+| Field               | Description                                                                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | Nonempty report name.                                                                                                                                                                                                                       |
+| `events`            | Example events. At every point in a trace, each one is a candidate next step. Must be JSON-safe application events; the `relayweave.` prefix is reserved. They are the only events the search sends, so an event not listed is never tried. |
+| `services`          | `ServiceCases` for every promise and callback source the machine can invoke. At most one `ServiceCases` per source.                                                                                                                         |
+| `invariants`        | Named requirements. Each receives a published snapshot and an observation and must return a boolean synchronously; `false` is a violation named by the key. At least one is required.                                                       |
+| `bounds.depth`      | Maximum number of steps in a trace. A nonnegative safe integer.                                                                                                                                                                             |
+| `bounds.executions` | Maximum number of traces to run. A positive safe integer.                                                                                                                                                                                   |
+| `timers`            | Default `true`. With `false`, `timer` steps are never offered.                                                                                                                                                                              |
+| `stop`              | Default `false`. With `true`, a `stop` step is offered while the actor is active.                                                                                                                                                           |
+| `inputs`            | Example actor inputs; every trace is run once per input. Required when the machine's input type does not include `undefined`. Must be JSON-safe. At least one when present.                                                                 |
+
+Besides your invariants, one requirement is always checked: an actor that ends in `status: "error"` is a violation named `Actor execution must not fail`.
+
+An invariant receives a `VerificationObservation`:
+
+```ts
+interface VerificationObservation<E extends EventObject> {
+  readonly step: VerificationStep<E> | null
+  readonly time: number
+  readonly services: readonly VerificationService[]
+  readonly inspections: readonly VerificationInspection[]
+}
+```
+
+`step` is the operation that produced the snapshot (`null` for the initial snapshot), `time` is virtual milliseconds, `services` describes every service started so far, and `inspections` lists the runtime records since the previous snapshot.
+
+### How traces are chosen
+
+The search starts with one empty trace per input. For each trace it runs the steps from scratch and, if the trace is shorter than `bounds.depth`, queues one longer trace for each available next step:
+
+- each item of `events`;
+- `stop`, when `stop: true` and the actor is active;
+- the earliest pending timer, as `{ type: "timer", delay }`, when timers are on;
+- for each live promise service, one `resolve` per `resolve` case and one `reject` per `reject` case, until it settles;
+- for each live callback service, one `emit` per `emit` case and one `error` per `error` case; a callback can be offered repeatedly.
+
+Traces run in the order they were queued, up to `bounds.executions`. Machine states are not deduplicated: two traces that reach the same state are both explored, because pending services and timers can differ.
+
+### Results
+
+```ts
+type VerificationStatus = "bounded" | "violated" | "incomplete"
+```
+
+| `status`     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bounded`    | Every queued trace within `depth` ran and no invariant failed. This says nothing about longer traces, other events, other inputs or other service outcomes.                                                                                                                                                                                                                                                 |
+| `violated`   | An invariant returned `false`, or the actor failed. `counterexample` holds the trace.                                                                                                                                                                                                                                                                                                                       |
+| `incomplete` | The search stopped before covering the bounds. `reason` says why: the execution budget ran out (`Execution budget exhausted before all declared paths were checked`), or running a trace threw. Causes include a service source with no declared cases, an invariant that returned a non-boolean, an invariant that threw, a non-JSON-safe context, and more than 1000 runtime macrosteps in one operation. |
+
+### VerificationReport
+
+```ts
+interface VerificationReport<E extends EventObject = EventObject> {
+  readonly version: 1
+  readonly name: string
+  readonly graph: GraphModel
+  readonly status: VerificationStatus
+  readonly explored: number
+  readonly scope: {
+    readonly depth: number
+    readonly executions: number
+    readonly inputs: number
+    readonly events: readonly E[]
+    readonly services: number
+    readonly timers: boolean
+    readonly stop: boolean
+  }
+  readonly checked: readonly string[]
+  readonly reason?: string
+  readonly counterexample?: {
+    readonly rule: string
+    readonly inputIndex: number
+    readonly input?: JsonValue
+    readonly frames: readonly VerificationFrame<E>[]
+  }
+}
+```
+
+| Field            | Description                                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graph`          | The machine's [graph](/docs/reference/graph-protocol).                                                                                                                                    |
+| `explored`       | Number of traces run, including the one that violated.                                                                                                                                    |
+| `scope`          | The bounds and counts the result applies to.                                                                                                                                              |
+| `checked`        | Names of the invariants that were evaluated at least once.                                                                                                                                |
+| `reason`         | Present when `status` is `incomplete`.                                                                                                                                                    |
+| `counterexample` | Present when `status` is `violated`. `rule` is the invariant name, `inputIndex` the index into `inputs`, `input` the input value, `frames` the steps up to and including the failing one. |
+
+A report is plain JSON-safe data.
+
+```ts
+interface VerificationFrame<E extends EventObject = EventObject> {
+  readonly index: number
+  readonly step: VerificationStep<E> | null
+  readonly time: number
+  readonly snapshot: {
+    readonly value: JsonValue
+    readonly context: JsonValue
+    readonly status: "active" | "done" | "stopped" | "error"
+    readonly active: readonly string[]
+    readonly output?: JsonValue
+    readonly error?: JsonValue
+  }
+  readonly services: readonly VerificationService[]
+  readonly inspections: readonly VerificationInspection[]
+}
+```
+
+Frame `0` has `step: null` and is the initial settled snapshot. Every later operation increments `index`; one operation can publish several snapshots that share an `index`. `time` is virtual milliseconds. An `Error` in `snapshot.error` is stored as `{ name, message }`.
+
+```ts
+type VerificationStep<E extends EventObject = EventObject> =
+  | { readonly type: "event"; readonly event: E }
+  | {
+      readonly type: "resolve" | "reject" | "emit" | "error"
+      readonly service: number
+      readonly outcome: number
+      readonly value?: JsonValue
+    }
+  | { readonly type: "timer"; readonly delay: number }
+  | { readonly type: "stop" }
+```
+
+For service steps, `service` is the index of the started service in order of start (it matches `VerificationService.id`), and `outcome` is the index into the matching case array. `value` is the case's value. `delay` is the virtual milliseconds until the timer fires.
+
+```ts
+interface VerificationService {
+  readonly id: number
+  readonly invocationId: string
+  readonly nodeId: string
+  readonly kind: "promise" | "callback"
+  readonly aborted: boolean
+  readonly settled: boolean
+  readonly disposals: number
+  readonly input?: JsonValue
+}
+
+interface VerificationInspection {
+  readonly type: string
+  readonly nodeId?: string
+  readonly transitionId?: string
+  readonly invocationId?: string
+  readonly result?: boolean
+  readonly event?: JsonValue
+}
+```
+
+`VerificationService` reports whether the service's `AbortSignal` has aborted (`aborted`), whether a promise has settled, how many times a callback's disposer ran (`disposals`) and its resolved input. `VerificationInspection` is an [inspection record](/docs/reference/graph-protocol#inspectionevent) reduced to JSON-safe fields; `snapshot` and `detail` are dropped.
+
+## defineCheck
+
+```ts
+function defineCheck<C, E, I, O, Em>(
+  machine: Machine<C, E, I, O, Em>,
+  options: CheckOptions<C, E, I, O>,
+): CheckDefinition
+
+interface CheckDefinition {
+  readonly kind: "relayweave.check.v1"
+  readonly name: string
+  run(): Promise<VerificationReport>
+}
+```
+
+Validates `options` immediately and returns a definition whose `run()` calls `checkMachine`. The CLI discovers definitions by `kind`; a `.check.ts` file default-exports one or an array. See [CLI](/docs/reference/cli).
+
+## replayCheck
+
+```ts
+function replayCheck<C, E, I, O, Em>(
+  machine: Machine<C, E, I, O, Em>,
+  options: CheckOptions<C, E, I, O>,
+  steps: readonly VerificationStep<E>[],
+  inputIndex = 0,
+): Promise<readonly VerificationFrame<E>[]>
+```
+
+Re-runs one trace and returns its frames. Pass the `step` values of a counterexample's frames (without the leading `null`) to reproduce a violation. Invariants are still evaluated: if one fails, the replay stops after that frame and returns the frames so far. The returned promise rejects with `TypeError` when:
+
+| Message                                               | Cause                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------- |
+| `replay.inputIndex: outside declared input examples`  | `inputIndex` is not an index into `inputs`.             |
+| `replay.steps: exceeds the declared depth`            | More steps than `bounds.depth`.                         |
+| `replay.event: not among the declared event examples` | An `event` step whose event is not in `options.events`. |
+| `replay.stop: not enabled`                            | A `stop` step with `stop` off.                          |
+| `replay.timer: not enabled`                           | A `timer` step with `timers: false`.                    |
+
+It also rejects with `Error` when a step cannot apply: `replay.service.N: invocation does not exist`, `replay.outcome: case is outside the declared service examples`, `replay.service: a promise cannot settle twice`, or `replay.timer: deadline no longer matches the trace`.
+
+### Option validation
+
+`checkMachine`, `defineCheck` and `replayCheck` reject invalid options with `TypeError`:
+
+| Message                                                                          | Cause                                                                  |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `check.name: expected a nonempty name`                                           | `name` is blank.                                                       |
+| `check.bounds.depth: expected a nonnegative safe integer`                        | Bad `depth`.                                                           |
+| `check.bounds.executions: expected a positive safe integer`                      | Bad `executions`.                                                      |
+| `check.events: expected an array of finite event examples`                       | `events` is not an array.                                              |
+| `check.events: expected application events, not runtime-owned relayweave events` | An item is not an event object, or its type starts with `relayweave.`. |
+| `check.invariants: declare at least one requirement; an empty check cannot pass` | No invariants.                                                         |
+| `check.invariants: expected named predicate functions`                           | A blank name or a non-function.                                        |
+| `check.services: duplicate cases for one actor source`                           | Two `ServiceCases` for one source.                                     |
+| `check.inputs: expected at least one initial input`                              | `inputs` is empty or not an array.                                     |
+
+## defineScenario and recordScenario
+
+A scenario is a fixed list of steps run once and recorded as frames. It makes no assertion; it produces data the [explorer](/docs/reference/explorer) plays back.
+
+```ts
+type ScenarioOptions<E extends EventObject, I> = {
+  readonly name: string
+  readonly services?: readonly ServiceCases[]
+  readonly steps: readonly VerificationStep<E>[]
+} & (undefined extends I ? { readonly input?: I } : { readonly input: I })
+
+function recordScenario<C, E, I, O, Em>(
+  machine: Machine<C, E, I, O, Em>,
+  options: ScenarioOptions<E, I>,
+): Promise<ScenarioRecording<E>>
+
+function defineScenario<C, E, I, O, Em>(
+  machine: Machine<C, E, I, O, Em>,
+  options: ScenarioOptions<E, I>,
+): ScenarioDefinition
+```
+
+`recordScenario` runs the scenario now. `defineScenario` validates it and returns a definition whose `record()` runs it later; the explorer discovers definitions by `kind`.
+
+```ts
+interface ScenarioDefinition {
+  readonly kind: "relayweave.scenario.v1"
+  readonly name: string
+  readonly machine: object
+  record(): Promise<ScenarioRecording>
+}
+
+interface ScenarioRecording<E extends EventObject = EventObject> {
+  readonly version: 1
+  readonly name: string
+  readonly machineId: string
+  readonly status: "recorded" | "failed"
+  readonly error?: string
+  readonly input?: JsonValue
+  readonly steps: readonly VerificationStep<E>[]
+  readonly frames: readonly VerificationFrame<E>[]
+}
+```
+
+| Field     | Description                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `machine` | The machine object. Used only to associate the scenario with the machine's exports.                                        |
+| `status`  | `"recorded"` when every step applied. `"failed"` when running threw; then `error` holds the message and `frames` is empty. |
+| `frames`  | One frame per published snapshot, as in a counterexample.                                                                  |
+
+Scenarios run with timers on and `stop` allowed; steps follow the same rules as a `checkMachine` trace. Validation happens before running, and both functions reject with `TypeError`:
+
+| Message                                                          | Cause                                                           |
+| ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| `scenario.name: expected a nonempty name`                        | Blank name.                                                     |
+| `scenario.steps: expected an array`                              | `steps` is not an array.                                        |
+| `scenario.services: expected an array of ServiceCases`           | `services` is not an array.                                     |
+| `scenario.services[N]: expected ServiceCases`                    | An item was not made by `serviceCases`.                         |
+| `scenario.services[N]: duplicate cases for one actor source`     | Two entries for one source.                                     |
+| `scenario.steps[N]: expected a VerificationStep object`          | An item is not a step.                                          |
+| `scenario.steps[N].type: expected a VerificationStep type`       | Unknown step type.                                              |
+| `scenario.steps[N].event: expected an application event`         | An event step with a missing, malformed or `relayweave.` event. |
+| `scenario.steps[N].service: expected a nonnegative safe integer` | Bad `service` (same for `outcome`).                             |
+| `scenario.steps[N].delay: expected a nonnegative finite number`  | Bad `delay`.                                                    |
+
+Failures during the run, such as a service with no declared cases, do not reject: they produce a recording with `status: "failed"`.
+
+## parseVerificationReport
+
+```ts
+function parseVerificationReport(input: unknown): VerificationReport
+```
+
+Validates a report read from a file or the network, and returns it. `input` is a parsed value or a JSON string of at most 4 MiB. It checks the structure, the embedded graph, and the consistency of the counterexample with the graph. It never loads code, runs a trace or evaluates an invariant. Throws `TypeError` with `PATH: DESCRIPTION`, for example `verification.version: expected version 1`, `verification.status: expected bounded, violated or incomplete`, `verification.explored: exceeds the execution budget`, `verification.reason: incomplete checks require a reason`, `verification.counterexample: required only for a violated check`, or `verification: report exceeds 4 MiB`. A JSON string that does not parse throws `SyntaxError`.
+
+## formatVerificationReport
+
+```ts
+function formatVerificationReport(report: VerificationReport): string
+```
+
+Returns the plain-text form the CLI prints. The first line is `NO VIOLATION WITHIN BOUNDS: NAME` for `bounded`, otherwise `VIOLATED: NAME` or `INCOMPLETE: NAME`. It then states the number of traces explored and the scope, and a reminder that actions are suppressed, services are replaced, and the result is no unbounded or liveness proof. A `reason` and a counterexample, with one line per frame, follow when present. Does not validate its argument; pass a parsed report.

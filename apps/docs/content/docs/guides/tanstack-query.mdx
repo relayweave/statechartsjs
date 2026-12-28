@@ -1,0 +1,183 @@
+---
+title: Use TanStack Query with a machine
+description: Load, observe and mutate server data from a machine through your application's existing QueryClient.
+---
+
+Use this guide when your app already caches server data with TanStack Query and
+you want a machine to drive a workflow around it: show a loading state, react to
+refetches, run a command, handle its failure. The machine decides what the user
+sees and which step is next. Query keeps owning the cache, the retries, the
+staleness rules and the mutation policy.
+
+`@relayweave/statecharts-query` exports three factories. Each builds a service
+you register in `setup({ actors })` and invoke like any other:
+
+| Factory             | Kind     | Use it to                                                 |
+| ------------------- | -------- | --------------------------------------------------------- |
+| `fromQuery`         | promise  | Fetch once and move on, resolving from the cache if fresh |
+| `fromQueryObserver` | callback | Follow a query for as long as a state is active           |
+| `fromMutation`      | promise  | Run one command with variables as the actor's input       |
+
+The adapter has no React dependency and never creates a client of its own. It
+accepts the client your app already has, including the one `useQueryClient()`
+returns.
+
+<Steps>
+
+<Step>
+
+### Install and create the client once
+
+```npm
+npm install @relayweave/statecharts @relayweave/statecharts-query @tanstack/query-core
+```
+
+In an app that uses `@tanstack/react-query`, leave out `@tanstack/query-core`:
+React Query already depends on it, and `useQueryClient()` hands you a client you
+can pass straight to the factories. If you install `@tanstack/query-core`
+yourself as well, keep its version equal to the one React Query uses so your
+bundle contains one copy. Either way the client must come from
+`@tanstack/query-core` 5.95.2 or later.
+
+Create the `QueryClient` where your app composes its dependencies and pass it to
+each factory. The samples below take it as an argument next to a small API
+interface, so tests can hand them a fresh client and a controlled fake.
+
+<include cwd lang="ts" meta='title="order-api.ts"'>
+  snippets/guides/tanstack-query.ts#api
+</include>
+
+</Step>
+
+<Step>
+
+### Fetch once with `fromQuery`
+
+`fromQuery(client, options)` takes the options you would give
+`QueryClient.fetchQuery`. The invoked service resolves with the query's data, or
+rejects with its error, so `onDone` and `onError` work as for any promise
+service.
+
+<include cwd lang="ts" meta='title="order-screen.ts"'>
+  snippets/guides/tanstack-query.ts#one-shot
+</include>
+
+Because `staleTime` is a minute, `RELOAD` is answered from the cache and the API
+is not called a second time.
+
+The service does not cancel the query when the machine leaves `loading`. Stopping
+the actor mid-request does not abort the fetch, and the result still fills the
+cache for other consumers.
+
+</Step>
+
+<Step>
+
+### Follow a query with `fromQueryObserver`
+
+`fromQueryObserver(client, options, mapResult)` subscribes a `QueryObserver` while
+the invoking state is active. `mapResult` turns each result into an event your
+machine declares.
+
+<include cwd lang="ts" meta='title="order-watcher.ts"'>
+  snippets/guides/tanstack-query.ts#observer
+</include>
+
+- Map `data`, `error`, `status` and `fetchStatus` as your machine needs them.
+  While a background refetch runs, `data` is still the cached order and
+  `fetchStatus` is `"fetching"`, so `refreshing` is `true` and `order` is not
+  cleared.
+- Leaving `watching` removes only this actor's observer. If another machine or
+  component still observes the query, it keeps receiving results and the cached
+  data stays.
+- If your machine is the last observer, TanStack Query applies its own policy. A
+  query function that reads `signal`, as `loadOrder` does here, is cancelled when
+  no observer remains. The adapter does not add or prevent that.
+
+</Step>
+
+<Step>
+
+### Run a command with `fromMutation`
+
+`fromMutation(client, { mutation, invalidate?, onInvalidationError? })` runs one
+mutation. The actor's input is the mutation's variables, and its output is the
+mutation's data.
+
+<include cwd lang="ts" meta='title="rename-order.ts"'>
+  snippets/guides/tanstack-query.ts#mutation
+</include>
+
+- Set `retry` in `mutation` yourself. The adapter adds no retry.
+- `invalidate` runs after the mutation has committed. If it fails, the command
+  does not turn into a failure: the machine stays on its success path and
+  receives the event `onInvalidationError` returns. Here that event stores a
+  warning. That is why `onInvalidationError` is required whenever you pass
+  `invalidate`.
+- A failed mutation takes the invocation's `onError` path.
+
+<Callout type="warn">
+  Leaving `renaming` detaches your machine from the mutation. It does not cancel
+  the request or undo the change: the command still reaches your API, and the
+  machine ignores its result. If you need to know the outcome after cancelling,
+  query the server.
+</Callout>
+
+</Step>
+
+<Step>
+
+### Use it in React
+
+The factories take the client, so a machine that uses them cannot live at
+module scope. Build it once in the component that owns it. Take the client
+from `useQueryClient()` (or your own module-level client), and give the
+component a `key` for anything the machine is built from.
+
+<include cwd lang="tsx" meta='title="OrderScreen.tsx"'>
+  snippets/guides/tanstack-query-react.tsx#screen
+</include>
+
+- `useMachine` keeps the first machine it receives for the component's whole
+  life. `useState(() => …)` builds it once, and StrictMode's second render does
+  not build a second actor or repeat the fetch.
+- Changing `orderId` does not change the machine already running. The `key` on
+  `OrderDetails` replaces the component, so the old actor stops and a new machine
+  and actor load the new order.
+- A `useQuery` for the same key in another component shares the cache entry with
+  the machine, because both go through the same client.
+- Creating the machine in the render body, without `useState` or `useMemo`, makes
+  a new machine on every render. The [React guide](/docs/guides/react#troubleshooting)
+  explains the resulting warning.
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom                                       | Cause and fix                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RELOAD` does not call the API                | The cached data is fresh under `staleTime`. Lower it or invalidate the key.                                                                      |
+| An observer or mutation event is a type error | The machine does not declare every event the mapper or `onInvalidationError` can return. The error names it: `Declare 'X' in setup({ events })`. |
+| State is shared between tests                 | Create a `QueryClient` per test and call `client.clear()` afterwards.                                                                            |
+
+## Related
+
+<Cards>
+  <Card
+    title="Query reference"
+    href="/docs/reference/query"
+    description="Factory signatures and options."
+  />
+  <Card
+    title="Call an API from a machine"
+    href="/docs/guides/calling-apis"
+    description="The same pattern without a cache."
+  />
+  <Card
+    title="Test a machine"
+    href="/docs/guides/testing"
+    description="Controlled promises and deterministic waiting."
+  />
+</Cards>

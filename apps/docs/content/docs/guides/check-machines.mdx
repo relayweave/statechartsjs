@@ -1,0 +1,216 @@
+---
+title: Check a machine against requirements
+description: Write a .check.ts file, run statecharts check locally and in CI, and read a violation.
+---
+
+Use a check when a rule about your machine must hold on every path, for example
+"a document is never published without current approval". A check replays your
+machine on the real runtime over a finite set of events and service outcomes you
+supply, and asserts your requirements after every settled snapshot. It is
+bounded: a passing check says no violation exists within the declared depth and
+examples, not that the machine is correct. See
+[Verification](/docs/concepts/verification).
+
+<Steps>
+
+<Step>
+
+### Install the CLI
+
+```npm
+npm install -D @relayweave/statecharts-cli
+```
+
+Node 24 or later is required. Checks import from
+`@relayweave/statecharts/verification`.
+
+</Step>
+
+<Step>
+
+### Write a `.check.ts` file
+
+Name the file `something.check.ts`. Default-export one `defineCheck(...)`
+result or a non-empty array.
+
+<include cwd lang="ts" meta='title="publish.machine.ts"'>
+  snippets/guides/check-machines.ts#machine
+</include>
+
+<include cwd lang="ts" meta='title="publish.check.ts"'>
+  snippets/guides/check-machines.ts#check
+</include>
+
+- `events` is the finite list of events the checker may send at every step. Make
+  it cover what your rule depends on.
+- `invariants` maps a requirement name to a function that returns `true` while
+  the rule holds. It receives the snapshot and an observation of the step. It
+  must be synchronous, pure and return a boolean.
+- `bounds.depth` counts sends, service deliveries, timer firings and stops in
+  one trace. `bounds.executions` caps how many traces are replayed.
+- A requirement is an assertion. It does not stop the machine from making the
+  transition.
+
+If the machine takes required `input`, add `inputs: [...]` examples. Inputs,
+events and service examples must be inert JSON data.
+
+</Step>
+
+<Step>
+
+### Supply outcomes for every service
+
+Every invoked promise or callback needs `serviceCases` bound to the same logic
+object the machine uses. The checker replaces the real implementation with the
+examples and explores each outcome, including a result arriving after the actor
+left the state.
+
+<include cwd lang="ts" meta='title="upload.check.ts"'>
+  snippets/guides/check-machines.ts#service
+</include>
+
+A service with no declared cases makes the check `incomplete`, never a pass. An
+empty list, such as `resolve: []`, models a service that stays pending. Timers
+run on a virtual clock; pass `timers: false` to leave them out, and `stop: true`
+to include stopping the actor as an operation. `checkMachine` runs a check from
+your own code and returns the report; `defineCheck` wraps the same options for
+the CLI.
+
+</Step>
+
+<Step>
+
+### Run it
+
+```sh
+npx statecharts check
+npx statecharts check ./src ./src/publish.check.ts
+npx statecharts check --json
+npx statecharts check --out verification-report.json
+```
+
+With no paths the CLI finds `.check.ts` files below the current directory,
+skipping `node_modules`, `.git`, `dist`, `.tools`, `.turbo`, `coverage` and
+symbolic links. Paths you pass select files or directories. `--json` prints
+`{ "version": 1, "reports": [...] }` to stdout; `--out FILE` writes the same
+envelope to a file, which the [workbench](/docs/guides/inspect-execution#view-it-in-the-workbench)
+can open.
+
+</Step>
+
+</Steps>
+
+## Read the result
+
+A passing run prints the scope it covered:
+
+```text
+NO VIOLATION WITHIN BOUNDS: Publishing requires current approval
+Explored 40 trace prefixes; depth <= 3; execution budget 1000.
+Scope: 1 inputs, 3 event examples, 0 controlled service sources; timers included; stop excluded.
+```
+
+If you delete the guard from `PUBLISH`, the same check fails with the shortest
+trace that breaks the requirement:
+
+```text
+VIOLATED: Publishing requires current approval
+Requirement: Published documents require approval
+0. Initial settled snapshot -> "editing" (active)
+   context: {"approved":false}
+1. {"type":"APPROVE"} -> "reviewed" (active)
+   context: {"approved":true}
+2. {"type":"EDIT"} -> "reviewed" (active)
+   context: {"approved":false}
+3. {"type":"PUBLISH"} -> "published" (done)
+   context: {"approved":false}
+```
+
+| Status       | Meaning                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `bounded`    | Every trace within the depth and examples was explored and no requirement failed. Not a proof.            |
+| `violated`   | A requirement returned `false` or the actor entered an error status. The trace is the shortest one found. |
+| `incomplete` | The budget ran out, a service had no cases, a predicate threw, or the run could not finish. Never a pass. |
+
+<Callout type="warn">
+  Treat `incomplete` as a failure. Raise `executions`, narrow `events`, or
+  declare the missing service cases until the check finishes.
+</Callout>
+
+### Exit codes
+
+| Code | When                                                                                        |
+| ---- | ------------------------------------------------------------------------------------------- |
+| `0`  | Every report is `bounded`.                                                                  |
+| `1`  | A check is `violated`.                                                                      |
+| `2`  | A check is `incomplete`, or the CLI hit a usage, discovery, loading or invalid-check error. |
+
+Incomplete and loading errors take precedence over violations. A report file
+lists the checks that ran. It does not show that a file which failed to load was
+checked, so read stderr and the exit code, not only the JSON.
+
+### Reproduce a failure in a test
+
+Read the counterexample's events, then add a regular test that sends them to the
+machine. `replayCheck(machine, options, steps, inputIndex)` replays declared
+steps on a fresh controlled instance; take one non-null step per distinct
+`frame.index`.
+
+## Run it in CI
+
+```yaml
+name: statecharts
+on: [pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec statecharts check --out verification-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-report
+          path: verification-report.json
+```
+
+The step fails on any non-zero exit code. Reports contain test context and
+service inputs, so use synthetic data and treat the artifact as sensitive.
+
+## What a check does not do
+
+- Check files are executable TypeScript. Importing them, and running your guards
+  and assignments, can run arbitrary code. Only check files you trust.
+- Imperative actions are suppressed and services replaced, so a check does not
+  test your action code, HTTP API, database or rollback behavior.
+- It does not prove liveness or fairness, and it proves nothing outside the
+  events and outcomes you listed.
+- Confirm each check can fail: break the behavior on purpose once and see it
+  report `violated`.
+
+## Next
+
+<Cards>
+  <Card
+    title="Inspect execution"
+    href="/docs/guides/inspect-execution"
+    description="Watch real guard and transition decisions as they happen."
+  />
+  <Card
+    title="Verification reference"
+    href="/docs/reference/verification"
+    description="Every export of the verification subpath."
+  />
+  <Card
+    title="CLI reference"
+    href="/docs/reference/cli"
+    description="Commands, flags and exit codes."
+  />
+</Cards>

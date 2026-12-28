@@ -1,0 +1,30 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "examples/*"
+  - "tooling/*"
+
+# Trusted dependencies allowed to run install/build scripts (pnpm blocks these
+# by default). esbuild fetches its platform binary; lefthook installs the Git
+# hook manager binary. cpu-features and ssh2 (pulled in by testcontainers) only
+# build optional native accelerators and fall back to pure JS, and protobufjs's
+# script only checks its own version, so none of them needs to run.
+allowBuilds:
+  cpu-features: false
+  esbuild: true
+  lefthook: true
+  protobufjs: false
+  ssh2: false
+  workerd: true
+
+# `attw` (via @arethetypeswrong/core) drives the TypeScript *JavaScript* compiler
+# API. TypeScript 7 is the native rewrite and no longer exposes that API from its
+# package entry, so attw resolves the workspace's hoisted TS 7 and dies on
+# `ts.ScriptTarget`. Give the CLI its own TS 5.x, adjacent enough in the virtual
+# store to win resolution, and leave TS 7 as the compiler for our own code.
+# Remove it once a released attw supports TypeScript 7: delete this extension,
+# run `pnpm install`, and if `pnpm run package:check` passes, keep it deleted.
+packageExtensions:
+  "@arethetypeswrong/cli":
+    dependencies:
+      typescript: "5.9.3"

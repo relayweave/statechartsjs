@@ -1,0 +1,226 @@
+---
+title: Checkpoints
+description: The persisted snapshot format, RestoreOptions, ResumeInvocation and the errors raised when a checkpoint is created or restored.
+---
+
+A checkpoint is the JSON-safe record `actor.getPersistedSnapshot()` returns. You store it, parse it later as `unknown`, and pass it to `restoreActor` with `restore` options. This page lists the format, the options and every error. For the reasoning, read [Persistence](/docs/concepts/persistence); for a worked example, see [Persist and resume](/docs/guides/persist-and-resume).
+
+```ts
+import type {
+  PersistedSnapshot,
+  PersistedInvocation,
+  PersistedTimer,
+  RestoreOptions,
+  ResumeInvocation,
+  JsonValue,
+} from "@relayweave/statecharts"
+```
+
+A checkpoint is not a graph export and is not an inspection record. It has its own version, `1`, independent of [graph protocol 2](/docs/reference/graph-protocol).
+
+## Creating a checkpoint
+
+`actor.getPersistedSnapshot()` ([reference](/docs/reference/actor-and-snapshot#getpersistedsnapshot)) requires:
+
+- a started actor that is idle (not inside an action, guard, disposer or `inspect` callback, with no queued events);
+- an actor created without `effects: false`;
+- a machine with a root `version`;
+- a `clock.now()` that returns finite, nondecreasing milliseconds, when a timer is pending;
+- JSON-safe context, invocation input, output and error data.
+
+The result shares no references with the actor. Create it before `stop()` if you want to resume the running work. To keep a stored checkpoint current without handling these conditions yourself, use [`persistCheckpoints`](/docs/reference/core#persistcheckpoints): it writes only when the actor is idle and reports failures to `onError`.
+
+## PersistedSnapshot
+
+```ts
+interface PersistedSnapshot {
+  readonly version: 1
+  readonly machine: {
+    readonly id: string
+    readonly version: string
+    readonly definition: string
+  }
+  readonly state: {
+    readonly context: JsonValue
+    readonly active: readonly string[]
+    readonly history: Readonly<Record<string, readonly string[]>>
+    readonly completed: readonly string[]
+    readonly status: "active" | "done" | "stopped" | "error"
+    readonly output?: JsonValue
+    readonly error?: JsonValue
+  }
+  readonly invocations: readonly PersistedInvocation[]
+  readonly timers: readonly PersistedTimer[]
+}
+```
+
+| Field                | Description                                                                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`            | Checkpoint format version. Only `1` is accepted.                                                                                                                                                                                                                                                                    |
+| `machine.id`         | The machine's root `id`.                                                                                                                                                                                                                                                                                            |
+| `machine.version`    | The root `version` string you set.                                                                                                                                                                                                                                                                                  |
+| `machine.definition` | A string derived from the compiled graph (states, events, targets, guards and action names, without `meta`). It changes when the structure changes. It is an identity check, not a signature, and cannot detect a change in the body of a function.                                                                 |
+| `state.context`      | The context, as JSON.                                                                                                                                                                                                                                                                                               |
+| `state.active`       | Ids of the active states, in definition order.                                                                                                                                                                                                                                                                      |
+| `state.history`      | Remembered configuration for each history state that has one, keyed by history state id.                                                                                                                                                                                                                            |
+| `state.completed`    | Ids of compound and parallel states that are complete in the active configuration. Derived; it must match `active`.                                                                                                                                                                                                 |
+| `state.status`       | `"active"`, `"done"`, `"stopped"` or `"error"`.                                                                                                                                                                                                                                                                     |
+| `state.output`       | The output, only when `status` is `"done"`.                                                                                                                                                                                                                                                                         |
+| `state.error`        | Only when `status` is `"error"`. Tagged data: `{ "kind": "exception", "name": string, "message": string }` for an `Error`, `{ "kind": "undefined" }` for a thrown `undefined`, and `{ "kind": "value", "value": JsonValue }` for any other thrown value. Stacks, causes and custom error properties are not stored. |
+| `invocations`        | One [`PersistedInvocation`](#persistedinvocation) per running service. Empty unless `status` is `"active"`.                                                                                                                                                                                                         |
+| `timers`             | One [`PersistedTimer`](#persistedtimer) per pending `after` timer. Empty unless `status` is `"active"`.                                                                                                                                                                                                             |
+
+### PersistedInvocation
+
+```ts
+interface PersistedInvocation {
+  readonly id: string
+  readonly ownerId: string
+  readonly src: string
+  readonly logicType: "promise" | "callback" | "machine"
+  readonly input?: JsonValue
+  readonly snapshot?: PersistedSnapshot
+}
+```
+
+| Field       | Description                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`        | The invocation id.                                                                                                                                                 |
+| `ownerId`   | The id of the state that owns the invocation. It must be active.                                                                                                   |
+| `src`       | The registered actor name; for an inline service, its `logicType`; for an inline child machine, the machine's `id`. Must match the machine at restore time.        |
+| `logicType` | The kind of service. Must match at restore time.                                                                                                                   |
+| `input`     | The resolved input as of when the service started. The input function is not called again on restore.                                                              |
+| `snapshot`  | For `logicType: "machine"`, the child machine's own checkpoint. A child needs its own `version`. An external service (`promise` or `callback`) must not carry one. |
+
+### PersistedTimer
+
+```ts
+interface PersistedTimer {
+  readonly id: string
+  readonly ownerId: string
+  readonly remaining: number
+}
+```
+
+`id` is an opaque identity for the `after` entry; do not parse it. `ownerId` is the owning state. `remaining` is the delay left in milliseconds as measured by `clock.now()`; it must be a finite non-negative number. Time while the actor is not running is not counted.
+
+### JsonValue
+
+```ts
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue }
+```
+
+Context, input, output and thrown values must be losslessly JSON-safe. A value is rejected when it is `undefined` (including as an object property), a function, a symbol, a `BigInt`, `NaN`, an infinity, `-0`, a cyclic structure, an instance of a class (including `Date`, `Map` and `Set`), a sparse array, an array or object with extra or non-enumerable properties, or an object with accessor properties or symbol keys. The checkpoint writer never calls getters or `toJSON`. Encode such values as plain data and decode them in `restore.context`.
+
+## RestoreOptions
+
+```ts
+interface RestoreOptions<C> {
+  readonly context: (value: unknown) => C
+  readonly childContext?: (
+    value: unknown,
+    child: { readonly path: readonly string[]; readonly machineId: string },
+  ) => unknown
+  readonly restartInvocations?: (
+    invocation: ResumeInvocation,
+    context: ReadonlyContext<C>,
+  ) => boolean
+}
+```
+
+Passed as `restore` next to `snapshot` in [`RestoreActorOptions`](/docs/reference/actor-and-snapshot#actoroptions). All three functions must be pure and synchronous; a decoder that returns a promise is rejected.
+
+| Field                | Description                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`            | Required. Receives the stored root context as `unknown` and returns the typed context. It must throw on invalid data. It runs once, before any restart policy.                                                                              |
+| `childContext`       | Required whenever the checkpoint contains an invoked child machine. Receives each child's stored context and the child's invocation `path` and `machineId`, and returns its context. Missing means restoring such a checkpoint is rejected. |
+| `restartInvocations` | Consent for pending `promise` and `callback` services. Called once for each; it must return exactly `true` to approve. Missing means any pending external service is rejected. Never called for logic declared `restartSafe`.               |
+
+`restore.context` does not validate invocation `input`. Validate it inside `restartInvocations`, which receives it.
+
+### ResumeInvocation
+
+```ts
+interface ResumeInvocation {
+  readonly path: readonly string[]
+  readonly id: string
+  readonly src: string
+  readonly logicType: "promise" | "callback"
+  readonly input?: JsonValue
+}
+```
+
+| Field       | Description                                                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`      | Invocation ids from the root machine down to this invocation. A top-level service has a one-item path. Nested paths are arrays, never joined strings. |
+| `id`        | The invocation id.                                                                                                                                    |
+| `src`       | The actor name, as stored.                                                                                                                            |
+| `logicType` | `"promise"` or `"callback"`. Child machines are resumed, never passed to this policy.                                                                 |
+| `input`     | The stored input, as `JsonValue`. Absent when the service had no input.                                                                               |
+
+The policy's second argument is the decoded root context, including when `path` points inside a child machine.
+
+## Restore semantics
+
+`restoreActor(machine, { snapshot, restore })` parses and validates the checkpoint and builds the actor; it starts nothing. `start()` then resumes:
+
+- The active configuration, context, history, completion bookkeeping, status, output and error are the stored ones. Plain objects and arrays in the decoded context are deep-frozen in place, as for any context.
+- Entry and exit actions, `assign` updates, emitted events and completion events are not replayed. Subscribers still receive the current snapshot on subscribe, as for any started actor.
+- Pending timers are restarted with their stored `remaining` delay. Dynamic delay functions are not evaluated again.
+- A child machine is resumed from its own checkpoint, including its timers and services.
+- An approved `promise` or `callback` service is started again from the stored input. The new run is a new invocation of the function; nothing that the earlier run already did is undone or detected.
+- A checkpoint whose status is `done`, `stopped` or `error` is restored as terminal. It is not revived. After `start()` it publishes its terminal snapshot and can be checkpointed again.
+
+`input` and `snapshot` cannot be combined; the types reject it.
+
+## Restore errors
+
+All are `TypeError` with the message `PATH: DESCRIPTION`.
+
+| Message                                                                                                                                                                                                                                                                                                                                                                                                                     | Cause                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `snapshot: expected object`                                                                                                                                                                                                                                                                                                                                                                                                 | The value is not an object.                                                                                                                                                                                   |
+| `snapshot.FIELD: unsupported field`                                                                                                                                                                                                                                                                                                                                                                                         | An unknown field at any level of the checkpoint.                                                                                                                                                              |
+| `snapshot: expected JSON-safe data` and related `PATH: …` messages                                                                                                                                                                                                                                                                                                                                                          | The value is not JSON-safe; see [JsonValue](#jsonvalue). Also raised when creating a checkpoint.                                                                                                              |
+| `snapshot.version: expected execution checkpoint version 1`                                                                                                                                                                                                                                                                                                                                                                 | Wrong `version`.                                                                                                                                                                                              |
+| `snapshot.machine: machine id/version/definition mismatch; migrate explicitly before restore`                                                                                                                                                                                                                                                                                                                               | `machine.id`, `machine.version` or `machine.definition` differs from the machine you passed.                                                                                                                  |
+| `machine.version: execution persistence requires an explicit machine version`                                                                                                                                                                                                                                                                                                                                               | The machine has no `version`. Raised on create and on restore.                                                                                                                                                |
+| `restore.context: expected an application context decoder`                                                                                                                                                                                                                                                                                                                                                                  | `restore.context` is not a function.                                                                                                                                                                          |
+| `restore.restartInvocations: expected an explicit restart policy`                                                                                                                                                                                                                                                                                                                                                           | `restartInvocations` is present but not a function.                                                                                                                                                           |
+| `restore.childContext: child machine PATH requires an application context decoder`                                                                                                                                                                                                                                                                                                                                          | A child machine is present and `childContext` is missing.                                                                                                                                                     |
+| `restore.context: expected synchronous execution; …`                                                                                                                                                                                                                                                                                                                                                                        | A decoder returned a promise.                                                                                                                                                                                 |
+| `snapshot.state.context: missing context`                                                                                                                                                                                                                                                                                                                                                                                   | `state.context` is absent.                                                                                                                                                                                    |
+| `snapshot.state.active: …`                                                                                                                                                                                                                                                                                                                                                                                                  | An unknown or history state id; a state whose parent is not active; a missing active child or region; the wrong order; a compound state without exactly one active child.                                     |
+| `snapshot.state.history.ID: …`                                                                                                                                                                                                                                                                                                                                                                                              | An unknown history state; empty history; a target outside the parent; shallow history that is not a direct child or is incomplete; deep history that is not a leaf or does not describe a full configuration. |
+| `snapshot.state.completed: completion set disagrees with active configuration`                                                                                                                                                                                                                                                                                                                                              | `completed` does not match `active`.                                                                                                                                                                          |
+| `snapshot.state.status: unknown actor status`                                                                                                                                                                                                                                                                                                                                                                               | Status is not one of the four.                                                                                                                                                                                |
+| `snapshot.state.status: status disagrees with final configuration`                                                                                                                                                                                                                                                                                                                                                          | `done` without a final configuration, or `active` with one.                                                                                                                                                   |
+| `snapshot.state.output: active checkpoints cannot carry final output`                                                                                                                                                                                                                                                                                                                                                       | `output` with `status: "active"`.                                                                                                                                                                             |
+| `snapshot.state.error: …`                                                                                                                                                                                                                                                                                                                                                                                                   | `error` on a non-error checkpoint; a failed checkpoint without `error`; an `error` that is not one of the three tagged forms.                                                                                 |
+| `snapshot: expected invocation and timer arrays`                                                                                                                                                                                                                                                                                                                                                                            | `invocations` or `timers` is not an array.                                                                                                                                                                    |
+| `snapshot: terminal checkpoints cannot own live resources`                                                                                                                                                                                                                                                                                                                                                                  | A terminal status with invocations or timers.                                                                                                                                                                 |
+| `snapshot.invocations[N]: expected unique invocation on an active owner`                                                                                                                                                                                                                                                                                                                                                    | A duplicate id, or an owner that is not active.                                                                                                                                                               |
+| `snapshot.invocations.ID: unknown invocation on owner`                                                                                                                                                                                                                                                                                                                                                                      | The machine does not define that invocation on that state.                                                                                                                                                    |
+| `snapshot.invocations[N].src: invocation source changed`                                                                                                                                                                                                                                                                                                                                                                    | `src` differs from the machine's.                                                                                                                                                                             |
+| `snapshot.invocations[N].logicType: invocation logic kind changed`                                                                                                                                                                                                                                                                                                                                                          | Kind differs from the machine's.                                                                                                                                                                              |
+| `snapshot.invocations[N].snapshot: missing invoked child checkpoint`                                                                                                                                                                                                                                                                                                                                                        | A child machine entry without `snapshot`.                                                                                                                                                                     |
+| `snapshot.invocations[N].snapshot: external service cannot carry child machine state`                                                                                                                                                                                                                                                                                                                                       | A promise or callback entry with `snapshot`.                                                                                                                                                                  |
+| `snapshot.invocations[N].snapshot: pending child invocation must be active`                                                                                                                                                                                                                                                                                                                                                 | A child checkpoint whose status is not `active`.                                                                                                                                                              |
+| `snapshot.invocations[N]: pending promise ["ID"] (src "NAME") requires explicit restart approval: it was running when the checkpoint was taken, and restarting it may repeat external effects that already committed. Approve it by returning true from restore.restartInvocations …, or declare a read-only service safe to rerun with fromPromise(run, { restartSafe: true }) / fromCallback(run, { restartSafe: true })` | `restartInvocations` is missing or did not return `true`, and the service is not `restartSafe`. The message names `promise` or `callback`, the path and the `src`, and says how to approve or opt out.        |
+| `snapshot.timers[N]: expected unique timer on an active owner`                                                                                                                                                                                                                                                                                                                                                              | A duplicate timer, or an inactive owner.                                                                                                                                                                      |
+| `snapshot.timers[N].id: unknown delayed transition`                                                                                                                                                                                                                                                                                                                                                                         | The state has no such `after` entry.                                                                                                                                                                          |
+| `snapshot.timers[N].remaining: expected finite nonnegative remaining delay`                                                                                                                                                                                                                                                                                                                                                 | A bad `remaining`.                                                                                                                                                                                            |
+
+Errors thrown by your own `context`, `childContext` and `restartInvocations` functions propagate unchanged. Restoring never starts a service before every check has passed.
+
+## Versioning
+
+Changing a guard, action, service or schema body does not change `machine.definition`. Bump the root `version` when behavior changes in a way that old checkpoints should not survive. A checkpoint whose `machine.version` differs from the machine is rejected; the library does not migrate data. Decode and migrate it yourself before restoring, or discard it.
+
+A checkpoint can contain sensitive context. Storage, encryption, retention and locking are the application's. It does not make execution exactly-once; see [Boundaries](/docs/concepts/boundaries).

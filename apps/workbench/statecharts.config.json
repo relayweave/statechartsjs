@@ -1,0 +1,4 @@
+{
+  "root": "src/machines",
+  "disruptionEvents": ["RESET"]
+}

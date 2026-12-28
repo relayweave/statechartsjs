@@ -1,0 +1,37 @@
+{
+  "name": "@relayweave/taskdesk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local-first task and project manager powered by Relayweave statecharts",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "clean": "node ../../tooling/fs.mjs rm dist coverage",
+    "dev": "tsx watch src/dev.ts",
+    "start": "node dist/main.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@relayweave/statecharts": "workspace:*",
+    "@relayweave/statecharts-react": "workspace:*",
+    "hono": "^5.0.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@relayweave/typescript-config": "workspace:*",
+    "@relayweave/vitest-config": "workspace:*",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "tsx": "^4.23.16",
+    "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

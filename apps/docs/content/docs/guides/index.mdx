@@ -1,0 +1,69 @@
+---
+title: Guides
+description: Task-focused recipes for typing, testing, integrating and reviewing machines.
+---
+
+Each guide answers one "how do I" question and ends with code you can copy. If
+you want to understand why the runtime behaves as it does, read the
+[concepts](/docs/concepts) instead. For exact signatures, use the
+[reference](/docs/reference).
+
+## Write machines
+
+<Cards>
+  <Card
+    title="Type your machines"
+    href="/docs/guides/typing-machines"
+    description="Declare context, input, output and events once, and check names, payloads and replacements at compile time."
+  />
+  <Card
+    title="Call an API from a machine"
+    href="/docs/guides/calling-apis"
+    description="Run a request as a service with an AbortSignal, then model failure and retry as states."
+  />
+  <Card
+    title="Test a machine"
+    href="/docs/guides/testing"
+    description="Plan transitions without an actor, inject a clock, control services and wait deterministically."
+  />
+</Cards>
+
+## Integrate
+
+<Cards>
+  <Card
+    title="Use machines in React"
+    href="/docs/guides/react"
+    description="Own or share an actor, select snapshot data, render on the server and restore from a checkpoint."
+  />
+  <Card
+    title="Use TanStack Query with a machine"
+    href="/docs/guides/tanstack-query"
+    description="Load, observe and mutate server data through your application's existing QueryClient."
+  />
+  <Card
+    title="Persist and resume an actor"
+    href="/docs/guides/persist-and-resume"
+    description="Save a checkpoint after a settled snapshot and restore it, approving pending service restarts."
+  />
+</Cards>
+
+## Review and verify
+
+<Cards>
+  <Card
+    title="Explore machines in the browser"
+    href="/docs/guides/explore-machines"
+    description="Review a machine's paths and scenario coverage without reading its code."
+  />
+  <Card
+    title="Check a machine against requirements"
+    href="/docs/guides/check-machines"
+    description="Write a .check.ts file and run bounded checks locally and in CI."
+  />
+  <Card
+    title="Inspect what an actor did"
+    href="/docs/guides/inspect-execution"
+    description="Collect inspection records for a run and view them in the workbench."
+  />
+</Cards>

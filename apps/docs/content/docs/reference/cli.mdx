@@ -1,0 +1,164 @@
+---
+title: CLI
+description: "The statecharts command: check and visualize, every flag, the configuration file, output formats and exit codes."
+---
+
+`@relayweave/statecharts-cli` installs one command, `statecharts`, with two subcommands: [`check`](#statecharts-check) runs bounded verification files, and [`visualize`](#statecharts-visualize) serves the [explorer](/docs/reference/explorer). It requires Node 24 or later. For how-to material, see [Check machines](/docs/guides/check-machines) and [Explore machines](/docs/guides/explore-machines).
+
+```npm
+npm install --save-dev @relayweave/statecharts-cli
+```
+
+```sh
+statecharts check [files or directories...] [--json] [--out FILE]
+statecharts visualize [--root DIR] [--port N] [--no-open] [--no-watch]
+statecharts --help | --version
+```
+
+The command is the first argument. Every value flag takes its value as `--flag value` or `--flag=value`.
+
+| Invocation                                                | Result                                                                                                                                    |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `statecharts --help`, `-h`, `help`                        | Prints the usage, with a line per command, to stdout and exits `0`.                                                                       |
+| `statecharts check --help`, `statecharts help check`      | Prints that command's usage, one line per flag and its exit codes. Likewise for `visualize`, which also names the config file. Exits `0`. |
+| `statecharts --version`, `-v`                             | Prints the installed version and exits `0`.                                                                                               |
+| No arguments, an unknown command or an unknown first flag | Prints `Unknown command: NAME` or `Unknown option: FLAG` and the usage to stderr and exits `2`.                                           |
+
+<Callout type="warn">
+  Check, machine and scenario files are TypeScript that the command loads and
+  runs with your permissions. Their top-level code and your check functions
+  execute. This is not a sandbox: run only files you trust.
+</Callout>
+
+## statecharts check
+
+Finds check files, runs each check, and reports.
+
+### Discovery
+
+A check file's name ends in `.check.ts`. It must default-export a `CheckDefinition` (from [`defineCheck`](/docs/reference/verification#definecheck)) or a nonempty array of them. Anything else is an error for that file.
+
+| Invocation                  | Files checked                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `statecharts check`         | Every `.check.ts` file below the current directory.                                                                  |
+| `statecharts check PATH...` | Each path, resolved from the current directory. A file must end in `.check.ts`; a directory is searched recursively. |
+
+Directories named `node_modules`, `.git`, `dist`, `.tools`, `.turbo` and `coverage` are skipped, and symbolic links are never followed. An explicit symbolic link is rejected (`Symbolic links are not allowed: PATH`), as is a file that is not a `.check.ts` file or directory (`Expected a .check.ts file or directory: PATH`). Files run in path order, and each file's definitions run in array order. Unrelated source files are not imported.
+
+### Flags
+
+| Flag         | Description                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`     | Print the [report envelope](#report-envelope) as JSON to stdout instead of text.                                                                                                                  |
+| `--out FILE` | Write the same envelope to `FILE`, resolved from the current directory, as indented JSON with a trailing newline. Does not replace stdout. Missing value: `--out requires a file path`, exit `2`. |
+
+Any other flag beginning with `-` prints `Unknown option: FLAG` followed by a pointer to `--help` and exits `2`. Flags may appear anywhere after `check`. A path that does not exist prints `Discovery failed: No such file or directory: PATH`.
+
+### Output
+
+Without `--json`, the command prints [`formatVerificationReport`](/docs/reference/verification#formatverificationreport) output for each report, one after another, to stdout. Errors loading or running a file go to stderr as `FILE: MESSAGE` and do not stop the other files. Usage and discovery errors go to stderr: `Discovery failed: MESSAGE`, `No .check.ts files found.`, `CLI failed: MESSAGE`.
+
+### Report envelope
+
+```json
+{
+  "version": 1,
+  "reports": []
+}
+```
+
+`reports` is an array of [`VerificationReport`](/docs/reference/verification#verificationreport), each parsed with `parseVerificationReport` before it is added. The envelope contains the reports that completed even when another file failed.
+
+### Exit codes
+
+| Code | Meaning                                                                                                                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Every report is `bounded`.                                                                                                                |
+| `1`  | At least one report is `violated`, and no operational error occurred.                                                                     |
+| `2`  | A report is `incomplete`; or a file could not be loaded or run; or a usage, discovery or write error occurred. Takes precedence over `1`. |
+
+`0` means no violation was found within the declared bounds. It is not a proof; see [Verification](/docs/concepts/verification).
+
+## statecharts visualize
+
+Scans for machines and scenarios, serves the explorer on the loopback interface, prints its URL, and keeps running until interrupted.
+
+`visualize` must be the first argument. Its flags follow it.
+
+| Flag         | Description                                                                                                                                                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root DIR` | Directory to scan, relative to the current directory. Overrides `root` in the config file. Default `src`. It must exist and be a directory (see below). Missing value: `--root requires a directory`.                                                                                        |
+| `--port N`   | TCP port on `127.0.0.1`, an integer from `0` to `65535`. Default `0`, which picks a free port. A bad value prints `--port must be an integer from 0 to 65535`.                                                                                                                               |
+| `--no-open`  | Do not open a browser. By default the URL is opened with `xdg-open` (Linux), `open` (macOS) or `start` (Windows). If that program is not installed (a container, an SSH session) the command prints `Could not open a browser; open URL yourself (use --no-open to skip)` and keeps serving. |
+| `--no-watch` | Do not rescan when files change. By default the page rescans and refreshes when a machine or scenario file, a module it imports, or the config file changes.                                                                                                                                 |
+
+Behavior:
+
+- The scan finds `*.machine.ts` files (every exported machine becomes a catalog entry) and `*.scenarios.ts` files (a default export of a `ScenarioDefinition` or a nonempty array), skipping the directories listed under [discovery](#discovery). A scan root that does not exist, or is not a directory, stops the command at startup with `Explorer failed: Explorer scan root does not exist: DIR. ...` or `... must be a real directory: DIR` and exit `2`. This covers `--root` and the config file's `root`. If the directory is removed while the explorer runs, the page says the scan root does not exist until it returns.
+- With watching on, a rescan runs when a `*.machine.ts` or `*.scenarios.ts` file changes, when any module those files import changes (shared guards, services and helpers, including ones outside the scan root; modules in `node_modules` are not watched), and when `statecharts.config.json` changes. Each rescan imports every module fresh and rereads the config, so changes to `root`, `disruptionEvents`, `endings` and `editor` apply without a restart. Every rescan prints `Explorer rescanned N machines` to stderr, and so do a failed scan and a watcher problem, so a page that stops updating has a visible cause. Directories are watched one by one, so replacing a file atomically (an editor's save, `sed -i`, a checkout) keeps working on every supported Node version.
+- The first line on stdout is the URL, `http://127.0.0.1:PORT`.
+- `SIGINT` or `SIGTERM` (Ctrl+C) closes the server and exits with `0`.
+- The server listens only on `127.0.0.1`. See [the explorer's server notes](/docs/reference/explorer#startexplorerserver) for the request checks it makes.
+
+Any invalid flag, or a failure to start, prints `Unknown visualize option: FLAG` or `Explorer failed: MESSAGE` to stderr and exits `2`. If the port is taken the message is `Explorer failed: port N is already in use. Pass --port 0 to pick a free port, or choose another with --port N.`
+
+### Configuration file
+
+`statecharts.config.json` in the current directory is read by `visualize` only. Every key is optional; an unknown key is an error.
+
+```json
+{
+  "root": "src",
+  "disruptionEvents": ["TIMEOUT", "CANCEL"],
+  "endings": { "rejected": "failure", "archived": "neutral" },
+  "editor": ["code", "--goto", "{file}:{line}"]
+}
+```
+
+| Key                | Type         | Description                                                                                                                                                                                                       |
+| ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `root`             | string       | Scan directory. Default `"src"`.                                                                                                                                                                                  |
+| `disruptionEvents` | string array | Exact event types the explorer treats as disruptions.                                                                                                                                                             |
+| `endings`          | object       | Maps a final state's id or key to `"success"`, `"failure"` or `"neutral"`, overriding the tone the explorer derives.                                                                                              |
+| `editor`           | string array | Command to open a file, as an argument list. `{file}` and `{line}` are replaced. Runs without a shell; if it cannot be started the page shows the error. Without it, the page links to `vscode://file/PATH:LINE`. |
+
+Invalid values are rejected with the messages listed under [`loadExplorerConfig`](/docs/reference/explorer#loadexplorerconfig). At startup the command exits `2`. If a later edit makes the file invalid, the server keeps running and the page shows the error in place of the catalog; saving a valid file recovers without a restart.
+
+## Programmatic use
+
+The package root exports the command's implementation, which the `statecharts` binary calls with `process.argv`.
+
+```ts
+import { runCli } from "@relayweave/statecharts-cli"
+import type { CliIO } from "@relayweave/statecharts-cli"
+```
+
+### runCli
+
+```ts
+function runCli(argv: readonly string[], io?: CliIO): Promise<number>
+```
+
+Runs the command and resolves with its exit code. It does not call `process.exit` and never rejects for command errors; they are reported through `io.stderr` and the returned code. `argv` excludes the node and script paths.
+
+### CliIO
+
+```ts
+type CliIO = {
+  cwd?: string
+  stdout?: (text: string) => void
+  stderr?: (text: string) => void
+  openBrowser?: (url: string) => Promise<void>
+  waitUntilShutdown?: (server: ExplorerServer) => Promise<void>
+  spawn?: DetachedSpawn
+}
+```
+
+| Field               | Default                                               | Description                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cwd`               | `process.cwd()`                                       | Base directory for discovery, `--out`, and the config file.                                                                                                                          |
+| `stdout`            | `process.stdout.write`                                | Receives normal output, including each line's trailing newline.                                                                                                                      |
+| `stderr`            | `process.stderr.write`                                | Receives errors and usage text.                                                                                                                                                      |
+| `openBrowser`       | Platform opener                                       | Called with the explorer URL unless `--no-open` is given. If it rejects, the open-it-yourself message is printed and the command keeps serving.                                      |
+| `spawn`             | `child_process.spawn`                                 | Starts the platform's URL opener. A rejected start prints the open-it-yourself message instead of failing the command.                                                               |
+| `waitUntilShutdown` | Wait for `SIGINT` or `SIGTERM`, then close the server | Called after the server starts; when it resolves, `runCli` returns `0`. The server is closed only by the default implementation, so close the `ExplorerServer` it receives yourself. |

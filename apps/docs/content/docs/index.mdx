@@ -1,0 +1,129 @@
+---
+title: Introduction
+description: A TypeScript statechart runtime with React and TanStack Query bindings, an explorer and bounded verification.
+---
+
+import { reviewMachine } from "@snippets/getting-started/quickstart/review"
+
+Relayweave Statecharts is a TypeScript runtime for workflows whose valid
+behavior depends on where they are: a form that moves from editing to review to
+saving, an upload that can fail and retry, a checkout that must not submit
+twice. You describe the workflow as a **machine**, run it as an **actor**, and
+ask its **snapshot** what is allowed. The core package has no runtime
+dependencies. React and TanStack Query bindings, a command-line tool and a
+read-only explorer are separate packages.
+
+## Who it is for
+
+You are a TypeScript developer who writes React or Node code and has
+workflows that have outgrown a handful of boolean flags. You do not need to know
+statechart theory; the [concepts](/docs/concepts) explain each term as it
+appears.
+
+## Why statecharts
+
+A save button written with flags looks fine until it meets a real user:
+
+<include cwd lang="ts" meta='title="flags.ts"'>
+  snippets/getting-started/why-statecharts.ts#flags
+</include>
+
+Two bugs hide in it. Nothing stops `save()` from running again while a request
+is in flight, so a double click sends two requests. And a retry sets
+`isSaving` while `hasError` is still `true`, so the screen can show an error and
+a spinner together. Every flag you add doubles the combinations to reason about.
+
+The same workflow as a machine names each situation once:
+
+<include cwd lang="ts" meta='title="editor.machine.ts"'>
+  snippets/getting-started/why-statecharts.ts#machine
+</include>
+
+The machine prevents both bugs by construction. `saving` has no `SAVE` handler,
+so a second `SAVE` is ignored and the request is sent once. `failed` and
+`saving` are different states, so a retry leaves `failed` before the request
+starts: there is no old error to show. Leaving `saving`, by `CANCEL` for
+example, aborts the request's signal. The cost is that you declare the states and
+transitions up front, which is also what lets the runtime, the
+[explorer](/docs/guides/explore-machines) and the checks read them.
+
+## The model in one paragraph
+
+A machine declares its **states**, the **events** it accepts, and the
+**transitions** that connect them. A transition can have a **guard** that
+decides whether it applies and **actions** that update **context**, the data the
+machine owns. An actor is one running copy of a machine. Send it an event and it
+processes that event completely, then publishes a new snapshot if something
+changed. Events that the current state does not handle, or whose guards fail,
+are ignored and publish nothing. Work that
+takes time, such as a request or a timer, is a **service** or a delayed
+transition owned by the state that started it. Leaving the state cancels it, and
+a late result is dropped.
+
+The machine below is the one you build in the [quickstart](/docs/getting-started/quickstart).
+**Submit** stays disabled until **Edit** gives the draft a title.
+
+<MachineDemo
+  machine={reviewMachine}
+  events={[
+    { type: "EDIT", title: "Statecharts 101" },
+    { type: "SUBMIT" },
+    { type: "APPROVE" },
+    { type: "REJECT" },
+  ]}
+/>
+
+## Find your way
+
+<Cards>
+  <Card
+    title="Getting Started"
+    href="/docs/getting-started"
+    description="Install, run a machine, build a tested React app."
+  />
+  <Card
+    title="Concepts"
+    href="/docs/concepts"
+    description="How machines behave and why, so you can predict the runtime."
+  />
+  <Card
+    title="Guides"
+    href="/docs/guides"
+    description="Step-by-step tasks: typing, API calls, testing, React, persistence."
+  />
+  <Card
+    title="Examples"
+    href="/docs/examples"
+    description="Runnable applications and scripts in the repository."
+  />
+  <Card
+    title="Reference"
+    href="/docs/reference"
+    description="Every export, option, field, flag and file format."
+  />
+</Cards>
+
+## How to read these docs
+
+1. **New to the library:** read [Installation](/docs/getting-started/installation),
+   the [Quickstart](/docs/getting-started/quickstart) and
+   [Build a React app](/docs/getting-started/first-app), in that order.
+2. **Before you design a real machine:** read the
+   [concepts](/docs/concepts), starting with
+   [states and transitions](/docs/concepts/states-and-transitions) and the
+   [execution model](/docs/concepts/execution-model).
+3. **When you have a task:** pick a [guide](/docs/guides).
+4. **When you need an exact signature:** use the [reference](/docs/reference).
+5. **To see a complete application:** open the [examples](/docs/examples).
+
+## What it does not do
+
+- It does not roll back external effects. Cancelling a request stops your side
+  of it; a write the server already accepted stays written.
+- It does not validate runtime data. Types describe events and context at compile
+  time; check data that arrives from outside your code at the boundary.
+- Bounded verification and scenarios explore the paths you declare. They are not
+  a proof that a machine is correct for every input.
+
+See [Boundaries](/docs/concepts/boundaries) for the full list of unsupported
+features and what your application stays responsible for.

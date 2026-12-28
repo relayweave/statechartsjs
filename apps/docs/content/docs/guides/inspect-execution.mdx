@@ -1,0 +1,185 @@
+---
+title: Inspect what an actor did
+description: Collect inspection records with the inspect option, keep them bounded and redacted, and embed a live inspector for your own actor in your app.
+---
+
+Use inspection when you need evidence of what the runtime actually decided:
+which guard ran, whether it passed, which transition was selected, which service
+started. Pass an `inspect` callback when you create the actor. Without it
+nothing is recorded or serialized. See
+[Inspection](/docs/concepts/inspection) for the model behind the records.
+
+<Steps>
+
+<Step>
+
+### Pass `inspect` to `createActor`
+
+<include cwd lang="ts" meta='title="account.ts"'>
+  snippets/guides/inspect-execution.ts#machine
+</include>
+
+The callback receives an `InspectionEvent` for everything the actor does:
+
+```ts
+createActor(accountMachine, {
+  inspect: (record) => console.log(record.sequence, record.type),
+})
+```
+
+Every record has `version` (always `1`), a `sequence` that starts at 1 and
+increases by one per record, an `actorId` and a `type`. Depending on the type it
+also has the causal `event`, `nodeId`, `transitionId`, `invocationId`, a guard
+`result`, a `snapshot` (value, status, active states) and a `detail`.
+
+</Step>
+
+<Step>
+
+### Read the records in order
+
+Records appear in the order the runtime did the work. For one `SUBMIT` sent to
+the machine above while the email is empty:
+
+```text
+event  guard (result: false)  no-transition
+```
+
+No `snapshot` record follows: the rejected guard changed nothing, so the actor
+published nothing.
+
+and once the email is valid:
+
+```text
+event  guard (result: true)  exit  transition  entry  completed  snapshot
+```
+
+The `guard` record carries `result`, captured while the runtime selected a
+transition. The inspector never evaluates a guard a second time. A passing
+guard is not by itself a selected transition: look for the `transition` record
+with the same `transitionId`. When two transitions compete, a
+`transition-conflict` record names the loser and the winner.
+
+The record types you will see are `created`, `started`, `event`, `guard`,
+`transition`, `transition-conflict`, `no-transition`, `forbidden`, `entry`,
+`exit`, `action`, `raise`, `emit`, `service-start`, `service-settle`,
+`service-error`, `service-stop`, `timer-start`, `timer-fire`, `timer-cancel`,
+`snapshot`, `completed`, `error`, `restored` and `stopped`.
+
+</Step>
+
+<Step>
+
+### Redact and bound what you keep
+
+The runtime hands your sink the live event and snapshot objects. Do not mutate
+them or store them as they are. Copy out the fields you need, drop sensitive
+payloads, and cap how many records you retain.
+
+<include cwd lang="ts" meta='title="recorder.ts"'>
+  snippets/guides/inspect-execution.ts#sink
+</include>
+
+<include cwd lang="ts" meta='title="run.ts"'>
+  snippets/guides/inspect-execution.ts#run
+</include>
+
+This recorder keeps the newest `limit` records and stores only the event's
+`type`, so the email address typed into `EDIT` never reaches storage. Choose
+your own timestamp policy: records have a `sequence`, not a time.
+
+</Step>
+
+<Step>
+
+### Show your actor in your app
+
+`@relayweave/statecharts-explorer/ui` ships the same idea as a ready-made recorder and a React component that draws the actor's real compiled graph. Create one bounded recorder, with the redaction you want, and give its `inspect` to the actor:
+
+<include cwd lang="tsx" meta='title="recorder.ts"'>
+  snippets/guides/inspect-execution-ui.tsx#recorder
+</include>
+
+The recorder keeps the newest 100 records here. It stores each record's snapshot as `value`, `status` and `active` only, so context never sits in the log, and the `redact` function above keeps just the event type.
+
+Then render `ActorInspector` with the actor, the machine's graph and the recorder, and import the stylesheet once:
+
+<include cwd lang="tsx" meta='title="inspector.tsx"'>
+  snippets/guides/inspect-execution-ui.tsx#embed
+</include>
+
+The graph highlights the active states after every event, and the edges the latest step took stand out. Below it the inspector lists the newest decisions with guard results. Each event button is enabled only while `snapshot.can(event)` is true: with an empty email `SUBMIT` stays off, and after `EDIT` it turns on.
+
+Install the UI's peer dependencies in your app (`npm install react react-dom @xyflow/react elkjs lucide-react`) and import `live.css` once. The graph's `height` takes pixels or a CSS length; a percentage needs a parent with a definite height, and in development the canvas warns when the graph ends up with no height or the stylesheet is missing.
+
+The inspector is read-only until you pass `events`. Leave that prop out and it can show the actor but never calls `actor.send`:
+
+<include cwd lang="tsx" meta='title="read-only.tsx"'>
+  snippets/guides/inspect-execution-ui.tsx#read-only
+</include>
+
+The component never starts or stops the actor. Here `useActorRef` does both. `graph` must keep its identity between renders, because the layout is computed once per graph; `machine.getGraph()` already returns the same object each time. To test it, wrap the tree in `ExplorerRuntimeContext.Provider` with a `layout` you can await, and use `installFlowLayout()` from the repository's `@relayweave/vitest-config/dom`. See the [reference](/docs/reference/inspector) for every prop.
+
+</Step>
+
+</Steps>
+
+## View it in the workbench
+
+The workbench is a local app in this repository that draws a machine's graph and
+a live timeline of its inspection records. It runs in your browser and exposes
+no network port for sending events.
+
+```sh
+pnpm install
+pnpm run build
+pnpm --filter @relayweave/workbench dev
+```
+
+Open the loopback URL Vite prints, normally `http://127.0.0.1:5173`. The
+default view is the read-only explorer over the example machines. Open
+**Live session** (`#/live`) for the interactive tools:
+
+- **LIVE** drives a real actor. The graph highlights the active states, and
+  guard and transition decisions come from inspection records, not from
+  evaluating guards again.
+- **HISTORY** shows saved snapshots. Selecting one only reads it; it never sends
+  events or replays effects. Return to the latest entry to resume sending.
+- **SANDBOX** uses deterministic replacement services that never write.
+- **Verification** opens reports from `statecharts check --out`. See
+  [Check machines](/docs/guides/check-machines).
+
+The workbench keeps its records in the same bounded recorder and draws them with
+the same graph canvas as `ActorInspector`. Its checkpoint controls apply to the
+current LIVE actor only; a checkpoint is not a timeline entry.
+
+## What inspection does not do
+
+- It does not make a guard, action or service pure. It reports what ran.
+- It does not send events: there is no endpoint for it. Injection in the
+  workbench is an in-process call.
+- Records carry event payloads and snapshots. If your context holds personal
+  data, redact before you store or ship records. The inspector hides context
+  unless you pass `showContext`, but it lists event types and shows stored
+  payloads as they are.
+- It does not own your actor. You create, start and stop it.
+
+## Next
+
+<Cards>
+  <Card
+    title="Inspector reference"
+    href="/docs/reference/inspector"
+    description="ActorInspector, the recorder and the graph canvas."
+  />
+  <Card
+    title="Graph protocol"
+    href="/docs/reference/graph-protocol"
+    description="GraphModel and the InspectionEvent record."
+  />
+  <Card
+    title="Explore machines"
+    href="/docs/guides/explore-machines"
+    description="Review paths and scenario coverage from the CLI."
+  />
+</Cards>

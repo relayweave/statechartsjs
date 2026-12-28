@@ -1,0 +1,767 @@
+---
+title: Explorer
+description: Every export of @relayweave/statecharts-explorer — the analysis model, the project builder, the Node server, and the React UI.
+---
+
+`@relayweave/statecharts-explorer` is a read-only viewer for compiled machines and recorded scenarios. The package has five entry points:
+
+| Entry point                                      | Environment      | Contents                                                                                                                                                                                       |
+| ------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@relayweave/statecharts-explorer`               | Browser and Node | [Analysis](#analysis), [project assembly](#project-assembly), [validation](#validation) and [view state](#view-state) functions, and the [model types](#model-types).                          |
+| `@relayweave/statecharts-explorer/server`        | Node             | [`startExplorerServer`](#startexplorerserver), [`loadExplorerConfig`](#loadexplorerconfig) and their types.                                                                                    |
+| `@relayweave/statecharts-explorer/ui`            | React 19         | [`Explorer`](#explorer-component), [`createHttpExplorerSource`](#createhttpexplorersource), graph layout helpers, and the live inspector exports (see [Inspector](/docs/reference/inspector)). |
+| `@relayweave/statecharts-explorer/ui/styles.css` | Bundlers         | The stylesheet the UI needs.                                                                                                                                                                   |
+| `@relayweave/statecharts-explorer/ui/live.css`   | Bundlers         | The stylesheet the live inspector needs. See [Inspector](/docs/reference/inspector).                                                                                                           |
+
+Most people run it with [`statecharts visualize`](/docs/reference/cli#statecharts-visualize) and never import it. For using the screen, read [Explore machines](/docs/guides/explore-machines). Paths the explorer shows are representative routes through the graph's structure, not every path; they do not execute guards, actions or services, and "not covered" never means "unreachable".
+
+`statecharts visualize` serves a prebuilt app that bundles its UI libraries, so it needs none of the UI dependencies below. The `/ui` entry points are React components, and your application provides their peer dependencies:
+
+```sh
+npm install react react-dom @xyflow/react elkjs lucide-react
+npm install @fontsource-variable/geist @fontsource-variable/geist-mono
+```
+
+`react` and `react-dom` 19 are required for `/ui`. `@xyflow/react`, `elkjs` and `lucide-react` draw the graph and are required for `/ui` too; the two font packages are needed only for `ui/styles.css`. All are optional peers so that installing the CLI or importing only the analysis and server entry points does not download them.
+
+## Analysis
+
+### analyzeMachine
+
+```ts
+function analyzeMachine(
+  graph: GraphModel,
+  config: ExplorerConfig = defaultExplorerConfig,
+): MachineAnalysis
+```
+
+Derives representative routes from a [graph](/docs/reference/graph-protocol). Pure and synchronous; it reads only the graph and `config`.
+
+- The search starts from the initial configuration and follows every transition that changes the active leaf states. It keeps the shortest route to each ending, and one shortest route per single disruption: the result is one example per ending and disruption class, never an enumeration of every path. Use [`transitionCoverage`](#transitioncoverage) to see which transitions recordings take regardless of routes. The budget is 20,000 distinct configuration and disruption pairs; when it is exceeded, `truncated` is `true`.
+- A **disruption** is an `error` transition, a transition whose event is listed in `config.disruptionEvents`, or a transition into a failure ending.
+- A **detour** is a targeted self-transition, or a back-edge to a state that is closer to the initial state than its source.
+- An **ending** is a final state. A parallel root is an ending only when every region contains a final state: it is one ending that is reached when every region is final, and a parallel root with no final states has no endings and no routes. Its tone is `success` when some route reaches it without a disruption and `failure` otherwise, unless `config.endings` names it.
+- Forbidden and targetless handlers are neither routes nor detours.
+
+Returns a [`MachineAnalysis`](#machineanalysis). Does not throw for a valid graph.
+
+### ExplorerConfig
+
+```ts
+interface ExplorerConfig {
+  readonly disruptionEvents: readonly string[]
+  readonly endings: Readonly<Record<string, EndingTone>>
+}
+
+type EndingTone = "success" | "failure" | "neutral"
+
+const defaultExplorerConfig: ExplorerConfig // { disruptionEvents: [], endings: {} }
+```
+
+| Field              | Description                                                           |
+| ------------------ | --------------------------------------------------------------------- |
+| `disruptionEvents` | Exact event types to treat as disruptions.                            |
+| `endings`          | Final-state ids or keys mapped to a tone. Overrides the derived tone. |
+
+## Project assembly
+
+### createExplorerProject
+
+```ts
+function createExplorerProject(
+  modules: readonly LoadedModule[],
+  options: {
+    readonly root: string
+    readonly pattern: string
+    readonly config?: ExplorerConfig
+  },
+): ExplorerProject
+```
+
+Builds a catalog from modules you have already loaded. It imports nothing itself. The server uses it with files found on disk; an embedding app can use it with modules from its own bundler.
+
+| Parameter         | Description                                                  |
+| ----------------- | ------------------------------------------------------------ |
+| `modules`         | Loaded machine and scenario modules.                         |
+| `options.root`    | Display name of the scan root, copied to the catalog.        |
+| `options.pattern` | Display glob for machine files, copied to the catalog.       |
+| `options.config`  | Analysis configuration. Defaults to `defaultExplorerConfig`. |
+
+Rules:
+
+- **Machines.** Every export of a `machine` module that has a string `id`, a `getGraph` function and a `provide` function is a catalog entry. Its graph is validated with [`parseGraph`](/docs/reference/graph-protocol#parsegraph); a failure becomes the entry's `error`. A module that failed to load, or that exports no machine, produces one entry named after the file with an `error` (`No exported statechart machine was found.` for the latter).
+- **Keys.** The entry key is the machine id with characters outside `A-Za-z0-9._~-` replaced by `-`. A repeated key gets `~2`, `~3` and so on.
+- **Scenarios.** A `scenarios` module must default-export a `ScenarioDefinition` or a nonempty array of them. A definition is attached to the catalog entry for the exported machine object it was created with. Anything else is listed in `catalog.scenarioErrors` with a message; for example `Scenario NAME targets a machine that is not catalogued.`.
+- **Order.** Entries are sorted by directory, then name.
+- **Recording.** Scenarios are recorded lazily, once per machine, the first time `machine(key)` is called.
+
+Returns an [`ExplorerProject`](#explorerproject-and-loadedmodule).
+
+### ExplorerProject and LoadedModule
+
+```ts
+interface ExplorerProject {
+  readonly catalog: ExplorerCatalog
+  machine(key: string): Promise<ExplorerMachine>
+  locate(
+    key: string,
+  ): { readonly file: string; readonly line: number } | undefined
+  source(key: string): MachineSource | undefined
+}
+
+interface LoadedModule {
+  readonly file: string
+  readonly dir: string
+  readonly kind: "machine" | "scenarios"
+  readonly source?: string
+  readonly exports?: Readonly<Record<string, unknown>>
+  readonly error?: ModuleFailure
+}
+
+interface ModuleFailure {
+  readonly message: string
+  /** Project-relative file of the failure, when it is not the module's own file. */
+  readonly file?: string
+  readonly line?: number
+}
+```
+
+| Member         | Description                                                                                                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog`      | The [`ExplorerCatalog`](#catalogentry-and-explorercatalog).                                                                                                                                                                     |
+| `machine(key)` | Resolves the analyzed machine with its recorded scenarios. Rejects with `Unknown machine key: KEY` for an unknown key, and `Machine KEY could not be loaded: MESSAGE` for an entry with an error. The result is cached per key. |
+| `locate(key)`  | The file and line of the machine's export, or `undefined` for an unknown key. The line is `1` when it cannot be found.                                                                                                          |
+| `source(key)`  | The [`MachineSource`](#machinesource) of a catalogued machine whose module supplied `source` text, or `undefined` for any other key. Never reads a path.                                                                        |
+
+`LoadedModule.file` is a project-relative path, `dir` the directory relative to the scan root (`""` at the root), `source` the file text used to find export lines, and `exports` the module's exports (a scenarios module needs `exports.default`). `error` marks a module that failed to load.
+
+### buildExplorerMachine
+
+```ts
+function buildExplorerMachine(
+  entry: CatalogEntry,
+  graph: GraphModel,
+  recordings: readonly {
+    readonly file: string
+    readonly recording: ScenarioRecording
+  }[],
+  config?: ExplorerConfig,
+): ExplorerMachine
+```
+
+Analyzes `graph`, converts each recording with [`explorerScenario`](#explorerscenario), and fills each path's `scenarios` list with the recorded scenarios that cover it. Scenario ids are the lowercase name with runs of other characters replaced by `-`; a repeated id gets `-2`, `-3` and so on. The returned `entry.scenarioCount` is the number of recordings given.
+
+### explorerScenario
+
+```ts
+function explorerScenario(
+  recording: ScenarioRecording,
+  file: string,
+  graph: GraphModel,
+  analysis: MachineAnalysis,
+  id: string,
+): ExplorerScenario
+```
+
+Converts a [`ScenarioRecording`](/docs/reference/verification#definescenario-and-recordscenario) into a scenario that knows which graph edges and analysis paths it exercised. A recording with `status: "failed"` becomes a scenario with `status: "failed"`, the `error`, and no steps.
+
+### scenarioStub
+
+```ts
+function scenarioStub(machine: ExplorerMachine, pathId: string): string
+```
+
+Returns TypeScript source for a `defineScenario` file that follows one representative route, with comments for the conditions you must fill in (payloads, service cases). Throws `RangeError` with `Unknown path: ID` when no path has that id.
+
+## Validation
+
+```ts
+function parseExplorerCatalog(value: unknown): ExplorerCatalog
+function parseExplorerMachine(value: unknown): ExplorerMachine
+```
+
+Validate untrusted data, such as a server response, and return it typed. They check shape, never run code. Both throw `TypeError` with `PATH: DESCRIPTION`: `catalog.version: expected 1`, `catalog.machines[N]…`, `machine.version: expected 1`, `machine.entry…`, `machine.scenarios[N].steps[N].kind: invalid step kind`. `parseExplorerMachine` validates the graph with `parseGraph` and prefixes its message with `machine.graph: `.
+
+## View state
+
+```ts
+function parseViewState(search: string): ExplorerViewState
+function formatViewState(state: ExplorerViewState): string
+```
+
+Convert the explorer's view to and from a URL query string, so links reopen the same view. `parseViewState` takes `location.search` (with or without the leading `?`), ignores unknown and malformed values, and falls back to defaults. `formatViewState` returns a string that starts with `?`.
+
+| Parameter  | Field      | Values                                                                                                                 |
+| ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `machine`  | `machine`  | Catalog key.                                                                                                           |
+| `path`     | `path`     | Path id.                                                                                                               |
+| `state`    | `state`    | State id.                                                                                                              |
+| `tab`      | `tab`      | `paths` (default), `scenarios`, `disruptions`, `detours`.                                                              |
+| `layers`   | `layers`   | Comma-separated: `guards`, `disrupt`, `detour`, `parallel`. Absent or no valid name means all on; empty means all off. |
+| `focus`    | `focus`    | `1` for true, otherwise false.                                                                                         |
+| `scenario` | `scenario` | Scenario id.                                                                                                           |
+| `step`     | `step`     | A nonnegative integer.                                                                                                 |
+| `token`    | `token`    | `dot`, `comet`, `chip`.                                                                                                |
+| `trail`    | `trail`    | `1` or `0`.                                                                                                            |
+| `code`     | `code`     | `1` when the code view is open; absent otherwise.                                                                      |
+
+## Coverage and source
+
+### transitionCoverage
+
+```ts
+function transitionCoverage(
+  machine: Pick<ExplorerMachine, "graph" | "scenarios">,
+): TransitionCoverage
+
+interface TransitionCoverage {
+  readonly total: number
+  readonly covered: readonly string[]
+  readonly uncovered: readonly string[]
+}
+```
+
+Which graph transitions the recorded scenarios take, independent of the routes. `total` counts every edge that is not forbidden; `covered` holds the ids some recorded scenario fires and `uncovered` the rest, both in graph order. A failed recording contributes nothing.
+
+### MachineSource
+
+```ts
+interface MachineSource {
+  readonly file: string
+  readonly text: string
+  readonly line: number // one-based line of the machine's export
+}
+
+interface LineRange {
+  readonly start: number // one-based, inclusive
+  readonly end: number
+}
+
+function locateState(
+  source: MachineSource,
+  graph: GraphModel,
+  stateId: string,
+): LineRange
+function locateTransition(
+  source: MachineSource,
+  graph: GraphModel,
+  edgeId: string,
+): LineRange
+function highlightLines(text: string): HighlightToken[][]
+```
+
+`locateState` and `locateTransition` find where a state or transition is declared inside the object literal passed to `createMachine`, by matching state keys, `on` events, `after` delays, `always`, `onDone` and `onError`. When a state or transition cannot be found, for example because the config is built elsewhere, they return the machine's own start line; an unmatched transition falls back to its source state. `highlightLines` splits TypeScript source into lines of `{ kind, text }` runs (`keyword`, `string`, `comment`, `number`, `type`, `plain`) whose text joins back to the input.
+
+## Model types
+
+All are exported from the package root as types, except `defaultExplorerConfig` and `defaultViewState`, which are values.
+
+### CatalogEntry and ExplorerCatalog
+
+```ts
+interface CatalogEntry {
+  readonly key: string
+  readonly name: string
+  readonly file: string
+  readonly dir: string
+  readonly line: number
+  readonly stateCount: number
+  readonly scenarioCount: number
+  readonly error?: ModuleFailure
+}
+
+interface ExplorerCatalog {
+  readonly version: 1
+  readonly root: string
+  readonly pattern: string
+  readonly machines: readonly CatalogEntry[]
+  readonly scenarioErrors: readonly {
+    readonly file: string
+    readonly message: string
+  }[]
+}
+```
+
+`name` is the machine id. `stateCount` counts states other than the root and history states. `error` is set when the machine could not be loaded or validated.
+
+### MachineAnalysis
+
+```ts
+interface MachineAnalysis {
+  readonly version: 1
+  readonly initialStateIds: readonly string[]
+  readonly endings: readonly {
+    readonly id: string
+    readonly label: string
+    readonly tone: EndingTone
+  }[]
+  readonly paths: readonly PathFlow[]
+  readonly disruptions: readonly Disruption[]
+  readonly detours: readonly Detour[]
+  readonly edgeKinds: Readonly<Record<string, EdgeKind>>
+  readonly counts: {
+    readonly states: number
+    readonly endings: number
+    readonly guards: number
+    readonly disruptions: number
+  }
+  readonly truncated: boolean
+}
+
+type EdgeKind = "normal" | "disruption" | "detour"
+```
+
+`edgeKinds` has an entry for every graph edge id. `truncated` is `true` when the search budget was exhausted.
+
+### PathFlow
+
+```ts
+interface PathFlow {
+  readonly id: string
+  readonly name: string
+  readonly ending: string
+  readonly endingLabel: string
+  readonly endingTone: EndingTone
+  readonly nodeIds: readonly string[]
+  readonly edgeIds: readonly string[]
+  readonly transitions: readonly PathTransition[]
+  readonly route: readonly RouteChip[]
+  readonly conditions: readonly PathCondition[]
+  readonly scenarios: readonly PathScenarioRef[]
+  readonly mayRepeat: boolean
+}
+
+interface PathTransition {
+  readonly edgeId: string
+  readonly exits: readonly string[] // active leaves the transition leaves
+  readonly enters: readonly string[] // active leaves the transition enters
+}
+
+interface RouteChip {
+  readonly label: string
+  readonly stateId?: string
+  readonly tone: "default" | "disruption" | "final" | "elided"
+}
+
+interface PathCondition {
+  readonly kind: "guard" | "service" | "event" | "timer"
+  readonly text: string
+  readonly edgeId: string
+}
+
+interface PathScenarioRef {
+  readonly id: string
+  readonly name: string
+  readonly steps: number
+  readonly virtualMs: number
+}
+```
+
+| Field                                 | Description                                                                                                                                                                                                                                  |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `name`                          | Stable slug and display name. Routes are named by what they end in (`Reach paid`, `Recover after PAY error`). The route to the only success ending reachable without a disruption is named `Happy path`; with several such endings, none is. |
+| `ending`, `endingLabel`, `endingTone` | The final state the route reaches.                                                                                                                                                                                                           |
+| `nodeIds`, `edgeIds`                  | Ids touched, each listed once, in first-use order.                                                                                                                                                                                           |
+| `transitions`                         | Every transition fired, in order, repeats kept.                                                                                                                                                                                              |
+| `route`                               | The chips drawn for the route.                                                                                                                                                                                                               |
+| `conditions`                          | Guards, service outcomes, timers and external events the route depends on. `text` omits the `kind`: `isValid`, `saveNote rejects`, `500ms`, `SUBMIT`. An inline guard reads `inline on EVENT`.                                               |
+| `scenarios`                           | Recorded scenarios that exercise every transition of the route.                                                                                                                                                                              |
+| `mayRepeat`                           | `true` when the route revisits an active configuration.                                                                                                                                                                                      |
+
+### Disruption and Detour
+
+```ts
+interface Disruption {
+  readonly edgeId: string
+  readonly event: string
+  readonly from: string
+  readonly to: string
+  readonly why: string
+  readonly pathId?: string
+}
+
+interface Detour {
+  readonly edgeId: string
+  readonly event: string
+  readonly from: string
+  readonly to: string
+  readonly loops: boolean
+}
+```
+
+`why` is `"service error"`, `"configured disruption event"` or `"failure ending"`. `pathId` is the route that contains the disruption, when there is one. `loops` is `true` for a self-transition.
+
+### ScenarioStep, ExplorerScenario and ExplorerMachine
+
+```ts
+interface ScenarioStep {
+  readonly index: number
+  readonly kind: "start" | "event" | "service" | "timer" | "stop"
+  readonly label: string
+  readonly disruption: boolean
+  readonly ignored?: boolean
+  readonly event?: JsonValue
+  readonly active: readonly string[]
+  readonly edgeIds: readonly string[]
+  readonly status: "active" | "done" | "stopped" | "error"
+  readonly time: number
+  readonly context: JsonValue
+}
+
+interface ExplorerScenario {
+  readonly id: string
+  readonly name: string
+  readonly file: string
+  readonly status: "recorded" | "failed"
+  readonly error?: string
+  readonly steps: readonly ScenarioStep[]
+  readonly virtualMs: number
+  readonly edgeIds: readonly string[]
+  readonly covers: readonly string[]
+}
+
+interface ExplorerMachine {
+  readonly version: 1
+  readonly entry: CatalogEntry
+  readonly graph: GraphModel
+  readonly analysis: MachineAnalysis
+  readonly scenarios: readonly ExplorerScenario[]
+}
+```
+
+`ScenarioStep` is one recorded operation: `time` is virtual milliseconds, `active` the active state ids afterwards, `edgeIds` the edges that fired. `ignored` is `true` on an event step that no transition handled (a typo, or an event sent in the wrong state): the explorer marks it with a warning. `ExplorerScenario.covers` lists the ids of routes the scenario exercises completely, and is empty for a machine that has none; `virtualMs` is the scenario's total virtual time.
+
+### View types
+
+```ts
+type FlowsTab = "paths" | "scenarios" | "disruptions" | "detours"
+type TokenStyle = "dot" | "comet" | "chip"
+
+interface LayerState {
+  readonly guards: boolean
+  readonly disruptions: boolean
+  readonly detours: boolean
+  readonly parallel: boolean
+}
+
+interface ExplorerViewState {
+  readonly machine?: string
+  readonly path?: string
+  readonly state?: string
+  readonly tab: FlowsTab
+  readonly layers: LayerState
+  readonly focus: boolean
+  readonly scenario?: string
+  readonly step?: number
+  readonly token?: TokenStyle
+  readonly trail?: boolean
+  readonly code?: boolean
+}
+
+const defaultViewState: ExplorerViewState
+// { tab: "paths", layers: { guards, disruptions, detours, parallel: all true }, focus: false }
+```
+
+### Re-exported types
+
+`GraphModel`, `JsonValue`, `ScenarioDefinition` and `ScenarioRecording` are re-exported from the package root for convenience. They are documented at [graph protocol](/docs/reference/graph-protocol), [checkpoints](/docs/reference/checkpoints#jsonvalue) and [verification](/docs/reference/verification).
+
+## Server
+
+```ts
+import {
+  startExplorerServer,
+  loadExplorerConfig,
+  launchDetached,
+} from "@relayweave/statecharts-explorer/server"
+import type {
+  ExplorerServerOptions,
+  ExplorerServer,
+  ExplorerWatchSource,
+  DetachedSpawn,
+  LoadedExplorerConfig,
+} from "@relayweave/statecharts-explorer/server"
+```
+
+### startExplorerServer
+
+```ts
+function startExplorerServer(
+  options: ExplorerServerOptions,
+): Promise<ExplorerServer>
+
+interface ExplorerServerOptions {
+  readonly cwd: string
+  readonly root?: string
+  readonly port?: number
+  readonly watch?: boolean
+  readonly appDir?: string
+  readonly log?: (line: string) => void
+  readonly watcher?: ExplorerWatchSource
+  readonly spawn?: DetachedSpawn
+}
+
+interface ExplorerServer {
+  readonly url: string
+  rescan(): Promise<void>
+  close(): Promise<void>
+}
+```
+
+Scans for `*.machine.ts` and `*.scenarios.ts` files, loads them, and serves the prebuilt explorer app.
+
+| Option    | Description                                                                                                                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cwd`     | Project directory. `statecharts.config.json` is read from here.                                                                                                                        |
+| `root`    | Scan directory, relative to `cwd`. Overrides the config file's `root`; default `src`.                                                                                                  |
+| `port`    | TCP port on `127.0.0.1`. Default `0`, which picks a free port.                                                                                                                         |
+| `watch`   | Default `true`. Rescans when a machine or scenario file changes and refreshes open pages.                                                                                              |
+| `appDir`  | Directory of the built UI. Default: the package's bundled app.                                                                                                                         |
+| `log`     | Receives one line per rescan (`Explorer rescanned 3 machines`), failed scan, failed request and watcher problem.                                                                       |
+| `watcher` | Replaces the file-system watcher. It receives a directory to watch and a callback for changed paths, and returns a handle to close. Tests use it to deliver changes deterministically. |
+| `spawn`   | Replaces the process launcher used for the config's `editor` command, with the shape of `child_process.spawn`.                                                                         |
+
+| `ExplorerServer` member | Description                                      |
+| ----------------------- | ------------------------------------------------ |
+| `url`                   | `http://127.0.0.1:PORT` of the listening server. |
+| `rescan()`              | Scans and loads files again now.                 |
+| `close()`               | Stops watching and closes the server.            |
+
+The scan skips `node_modules`, `.git`, `dist`, `.tools`, `.turbo` and `coverage`, and does not follow symbolic links. Files are imported as TypeScript; their top-level code runs with your permissions. Treat the scan root as trusted. The server listens on `127.0.0.1` only, rejects requests whose `Host` header is foreign and cross-origin or non-JSON `POST`s, never takes a file path from the page, and has no way to send events to an actor. That is not an authorization boundary against other local processes. Importing a module runs its top-level code. Recording a scenario runs your guards and reducers, replaces services with declared cases, and suppresses function actions.
+
+Rejects with `Explorer scan root does not exist: ROOT. Create it, set "root" in statecharts.config.json or pass --root.` when the root is missing at startup, and with `TypeError` `Explorer scan root must be a real directory: ROOT` when it is a symbolic link or not a directory. A root that disappears while the server runs shows an empty catalog, with `rootExists: false` in the session, until it returns. Configuration errors are those of [`loadExplorerConfig`](#loadexplorerconfig). If a later edit makes the config invalid, the server keeps running, `GET /api/session` returns `error: { kind: "config", message }` in place of `root`, and the catalog and machine endpoints answer `422`; saving a valid file recovers.
+
+The default watcher keeps one non-recursive watcher per directory below the scan root and adds or closes them as directories appear and disappear, because the platform's recursive watcher stops reporting nested files after an atomic save (an editor's rename-over-the-file, `sed -i`, a checkout) on some Node versions. A watcher that fails is logged and re-armed, and the page rescans.
+
+`POST /api/open` runs the config's `editor` command. If it cannot be started (for example, the program is not installed) the response is `502` with an `error` message, which the page shows; the server keeps running.
+
+```ts
+function launchDetached(
+  spawn: DetachedSpawn,
+  command: string,
+  args: readonly string[],
+  cwd?: string,
+): Promise<void>
+```
+
+Starts `command` without a shell, detached from this process, and resolves once it has started. It rejects when the process cannot be started, so a missing program is an ordinary error rather than an unhandled event.
+
+### loadExplorerConfig
+
+```ts
+function loadExplorerConfig(cwd: string): Promise<LoadedExplorerConfig>
+
+interface LoadedExplorerConfig {
+  root: string
+  editor?: readonly string[]
+  config: ExplorerConfig
+}
+```
+
+Reads and validates `cwd/statecharts.config.json`. Without the file it returns `{ root: "src", config: { disruptionEvents: [], endings: {} } }`. The file accepts exactly these keys:
+
+| Key                | Type                  | Description                                                                                                                                                   |
+| ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `root`             | nonempty string       | Scan directory. Default `src`.                                                                                                                                |
+| `disruptionEvents` | string array          | Exact event types treated as disruptions.                                                                                                                     |
+| `endings`          | object                | Final-state id or key mapped to `"success"`, `"failure"` or `"neutral"`.                                                                                      |
+| `editor`           | nonempty string array | Command template to open a file. `{file}` and `{line}` are replaced; the command runs without a shell. Without it, the UI links to `vscode://file/PATH:LINE`. |
+
+Throws `TypeError` for an invalid file, with these messages (`KEY` is a config key): `statecharts.config.json: SYNTAX_ERROR_MESSAGE`, `statecharts.config.json: expected an object`, `statecharts.config.json.KEY: unknown key`, `statecharts.config.json.root: expected a nonempty string`, `statecharts.config.json.disruptionEvents: expected an array of strings`, `statecharts.config.json.endings: expected an object`, `statecharts.config.json.endings.KEY: expected success, failure, or neutral`, and `statecharts.config.json.editor: expected a nonempty argv template`. A file read error other than a missing file propagates.
+
+## UI
+
+```ts
+import {
+  Explorer,
+  ExplorerRuntimeContext,
+  createHttpExplorerSource,
+  layoutGraph,
+  graphMetrics,
+  transitionText,
+  ActorInspector,
+  StatechartCanvas,
+  createInspectionRecorder,
+  describeDecision,
+  useInspectionLog,
+} from "@relayweave/statecharts-explorer/ui"
+import type {
+  ExplorerRuntime,
+  ExplorerSource,
+  ExplorerSession,
+  GraphLayout,
+  GraphLayoutOptions,
+  LayoutPort,
+  LayoutState,
+  LayoutTransition,
+  Point,
+  ActorInspectorProps,
+  GraphSelection,
+  InspectedActor,
+  InspectionLog,
+  InspectionRecorder,
+  InspectionRecorderOptions,
+  LiveTheme,
+  StatechartCanvasProps,
+} from "@relayweave/statecharts-explorer/ui"
+import "@relayweave/statecharts-explorer/ui/styles.css"
+```
+
+`ActorInspector`, `StatechartCanvas`, `createInspectionRecorder`, `useInspectionLog` and `describeDecision` draw and record a live actor. They use `@relayweave/statecharts-explorer/ui/live.css` rather than the explorer stylesheet, and are documented on the [Inspector](/docs/reference/inspector) page.
+
+### Explorer component
+
+```ts
+function Explorer(props: { readonly source: ExplorerSource }): ReactElement
+```
+
+Renders the explorer screen against a source. On mount it reads the initial view from `window.location.search` ([view state](#view-state)) and keeps the URL in sync. It is read-only: it never edits a machine, sends an event or replays effects. Token style and trail preference are also kept in `localStorage` under `relayweave.explorer.motion`. Requires the stylesheet import.
+
+### ExplorerSource and ExplorerSession
+
+```ts
+interface ExplorerSource {
+  readonly mode: "cli" | "embedded"
+  loadSession(signal: AbortSignal): Promise<ExplorerSession>
+  loadCatalog(signal: AbortSignal): Promise<ExplorerCatalog>
+  loadMachine(key: string, signal: AbortSignal): Promise<ExplorerMachine>
+  subscribe?(
+    listener: (change: { readonly files: readonly string[] }) => void,
+  ): () => void
+  rescan?(): Promise<void>
+  openFile?(entry: CatalogEntry): Promise<void>
+  loadSource?(key: string, signal: AbortSignal): Promise<MachineSource>
+  readonly liveSessionHref?: string
+  readonly links?: readonly { readonly label: string; readonly href: string }[]
+  readonly cliDocsHref?: string
+}
+
+interface ExplorerSession {
+  readonly version: string
+  readonly command?: string
+  readonly root?: string
+  readonly rootExists?: boolean
+  readonly watching: boolean
+  readonly error?: {
+    readonly kind: "config" | "scan"
+    readonly message: string
+  }
+}
+```
+
+| Member                                      | Description                                                                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `mode`                                      | `"cli"` for the served app, `"embedded"` inside a host application.                                               |
+| `loadSession`, `loadCatalog`, `loadMachine` | Required loaders. `loadMachine` receives a catalog key. Each receives an `AbortSignal`.                           |
+| `subscribe`                                 | Optional. Calls `listener` with the changed file paths and returns an unsubscribe function. Enables live refresh. |
+| `rescan`                                    | Optional. Enables the rescan button.                                                                              |
+| `openFile`                                  | Optional. Enables the open-file action.                                                                           |
+| `loadSource`                                | Optional. Returns the machine's source file for the read-only **Code** view, which is hidden without it.          |
+| `liveSessionHref`                           | Optional. A link to a live-session tool, shown only when set. The CLI app has none.                               |
+| `links`                                     | Optional. Links to the host's own pages, shown under the brand. They navigate the top-level page.                 |
+| `cliDocsHref`                               | Optional. Where the empty state links for configuring the scan root. Default: the CLI documentation on GitHub.    |
+
+`ExplorerSession.root` is the directory being scanned and is absent while the latest scan failed. Then `error` says why: `kind: "config"` for an invalid `statecharts.config.json`, `"scan"` for anything else, and the page shows the message in place of the catalogue. `rootExists: false` means the scan root is missing. `watching` is `true` while the server is watching for changes; the page shows it only when the session has no error. The HTTP source requires exactly one of `root` and `error`.
+
+With an embedded source built on [`createExplorerProject`](#createexplorerproject), `loadCatalog` returns `project.catalog`, `loadMachine` returns `project.machine(key)` and `loadSource` resolves `project.source(key)`.
+
+### createHttpExplorerSource
+
+```ts
+function createHttpExplorerSource(base = ""): ExplorerSource
+```
+
+Returns a `"cli"` source that talks to a server started by [`startExplorerServer`](#startexplorerserver). `base` is the server origin, empty for same origin. Live changes use a server-sent event stream. Errors: an unsuccessful response rejects with `Error` whose message is the server's `error` field or `STATUS STATUSTEXT`; a malformed session response rejects with `TypeError` `Invalid explorer session response`; catalog and machine responses are validated with [`parseExplorerCatalog`](#validation) and [`parseExplorerMachine`](#validation). `loadSource` requests `GET /api/source?machine=KEY` and expects `{ file, text, line }`, rejecting with `TypeError` `Invalid explorer source response` otherwise.
+
+### ExplorerRuntimeContext
+
+```ts
+interface ExplorerRuntime {
+  readonly frames: FrameScheduler | undefined
+  readonly layout: typeof layoutGraph
+  readonly warn?: (message: string) => void
+}
+interface FrameScheduler {
+  request(callback: (now: number) => void): void
+}
+
+const ExplorerRuntimeContext: React.Context<ExplorerRuntime>
+```
+
+The asynchronous boundaries `Explorer` owns. The default value uses `requestAnimationFrame` for playback frames (`frames: undefined`) and [`layoutGraph`](#layout-helpers) for layout. Provide a different value to drive playback frames and await layouts explicitly, for example in deterministic tests of a host that embeds the explorer. `Explorer` reads `frames` once when it mounts and calls `layout` whenever the selected machine or the provided value changes. `warn` receives development warnings from the live canvas, such as a missing stylesheet or a container with no height; it defaults to `console.warn` and is silent in production builds.
+
+### Layout helpers
+
+```ts
+function layoutGraph(
+  graph: GraphModel,
+  options?: GraphLayoutOptions,
+): Promise<GraphLayout>
+function transitionText(edge: GraphEdge): {
+  event: string
+  detail: readonly string[]
+}
+
+const graphMetrics: {
+  readonly nodeWidth: 240
+  readonly headerHeight: 72
+  readonly rowHeight: 24
+  readonly maxInlineRows: 3
+  readonly maxServiceRows: 2
+}
+
+type GraphLayoutOptions = { readonly nodeSizing?: "workbench" | "explorer" }
+```
+
+`layoutGraph` lays out a graph with ELK and returns positions and routed edges; `nodeSizing` selects the node dimensions (default `"workbench"`). It rejects with `Error` when the graph has no root node (`Compiled graph is missing its root node.`), duplicate ids, a node with a missing parent, or an edge with a missing source or target. `transitionText` returns the label parts the UI shows for an edge: `event` (`always`, `after N`, `done · ID`, `error · ID`, `wildcard *`, or the event type) and `detail` entries such as `forbidden`, `[guard]`, `alternative #N`, `actions: a, b`, `self` or `reentry`. `graphMetrics` holds the layout constants.
+
+```ts
+type Point = { readonly x: number; readonly y: number }
+
+type LayoutPort = {
+  readonly id: string
+  readonly type: "source" | "target"
+  readonly side: "NORTH" | "EAST" | "SOUTH" | "WEST"
+  readonly x: number
+  readonly y: number
+}
+
+type LayoutState = {
+  readonly id: string
+  readonly node: GraphNode
+  readonly parentId?: string
+  readonly position: Point
+  readonly absolute: Point
+  readonly width: number
+  readonly height: number
+  readonly headerHeight: number
+  readonly ports: readonly LayoutPort[]
+  readonly inlineTransitions: readonly GraphEdge[]
+}
+
+type LayoutTransition = {
+  readonly id: string
+  readonly transition: GraphEdge
+  readonly sourceId: string
+  readonly targetId: string
+  readonly targetIndex: number
+  readonly sourceHandle: string
+  readonly targetHandle: string
+  readonly points: readonly Point[]
+  readonly label?: {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+  }
+}
+
+type GraphLayout = {
+  readonly nodes: readonly LayoutState[]
+  readonly edges: readonly LayoutTransition[]
+  readonly width: number
+  readonly height: number
+}
+```
+
+`position` is relative to the parent; `absolute` is relative to the layout origin. `inlineTransitions` are the handlers drawn inside a state's header instead of as separate edges.

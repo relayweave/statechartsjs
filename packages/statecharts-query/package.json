@@ -1,0 +1,66 @@
+{
+  "name": "@relayweave/statecharts-query",
+  "version": "0.0.0",
+  "private": false,
+  "description": "Optional Query Core statechart services",
+  "keywords": [
+    "state-machine",
+    "statechart",
+    "tanstack-query",
+    "typescript"
+  ],
+  "homepage": "https://github.com/relayweave/statechartsjs/tree/main/packages/statecharts-query#readme",
+  "bugs": {
+    "url": "https://github.com/relayweave/statechartsjs/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Ben Sutherland",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/relayweave/statechartsjs.git",
+    "directory": "packages/statecharts-query"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "node ../../tooling/fs.mjs rm dist coverage \"*.tgz\"",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "package:check": "publint && attw --pack . --profile esm-only --format ascii",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@relayweave/statecharts": "workspace:*"
+  },
+  "devDependencies": {
+    "@relayweave/typescript-config": "workspace:*",
+    "@relayweave/vitest-config": "workspace:*",
+    "@tanstack/query-core": "5.108.9",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "@tanstack/query-core": "^5.95.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

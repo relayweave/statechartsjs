@@ -1,0 +1,85 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "ui": "tui",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "check": {
+      "dependsOn": [
+        "//#lint",
+        "//#format",
+        "typecheck",
+        "test",
+        "build",
+        "package:check"
+      ]
+    },
+    "clean": {
+      "cache": false
+    },
+    "dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true
+    },
+    "start": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
+    },
+    "//#lint": {
+      "inputs": [
+        ".oxlintrc.json",
+        "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+        "!**/node_modules/**",
+        "!**/.turbo/**",
+        "!**/dist/**",
+        "!**/coverage/**"
+      ]
+    },
+    "//#lint:fix": {
+      "cache": false
+    },
+    "//#format": {
+      "inputs": [
+        ".oxfmtrc.json",
+        "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,md,yaml,yml}",
+        "!**/node_modules/**",
+        "!**/.turbo/**",
+        "!**/dist/**",
+        "!**/coverage/**",
+        "!**/CHANGELOG.md",
+        "!pnpm-lock.yaml"
+      ]
+    },
+    "//#format:fix": {
+      "dependsOn": ["//#lint:fix"],
+      "cache": false
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["build"]
+    },
+    "package:check": {
+      "dependsOn": ["build"]
+    },
+    "@relayweave/typescript-config#build": { "outputs": [] },
+    "@relayweave/verify-artifacts#build": { "outputs": [] },
+    "@relayweave/provider-free-example#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@relayweave/services-example#build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@relayweave/docs#build": {
+      "dependsOn": ["^build"],
+      "outputs": [".output/**"]
+    }
+  }
+}

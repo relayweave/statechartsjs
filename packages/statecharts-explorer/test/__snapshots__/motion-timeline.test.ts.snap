@@ -1,0 +1,225 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`derives the same frame for the same time > disruption arrival shakes 1`] = `
+{
+  "active": [],
+  "bursts": 0,
+  "caption": {
+    "detail": "→ done",
+    "disruption": false,
+    "event": "GO_DONE",
+  },
+  "dwells": [],
+  "hot": [
+    "to-done",
+  ],
+  "rings": [
+    {
+      "grow": 6.3,
+      "node": "b",
+      "opacity": 0.57,
+      "tone": "disruption",
+    },
+  ],
+  "tokens": [
+    {
+      "at": {
+        "x": 8,
+        "y": 0,
+      },
+      "disruption": false,
+      "tail": 2,
+    },
+  ],
+  "trails": [
+    {
+      "arrow": false,
+      "end": {
+        "x": 40,
+        "y": 0,
+      },
+      "live": false,
+    },
+    {
+      "arrow": true,
+      "end": {
+        "x": 100,
+        "y": 0,
+      },
+      "live": false,
+    },
+    {
+      "arrow": false,
+      "end": {
+        "x": 8,
+        "y": 0,
+      },
+      "live": true,
+    },
+  ],
+  "transforms": {
+    "b": {
+      "dx": 4.58,
+      "scale": 1.027,
+    },
+  },
+}
+`;
+
+exports[`derives the same frame for the same time > disruption edge in flight 1`] = `
+{
+  "active": [],
+  "bursts": 0,
+  "caption": {
+    "detail": "→ b",
+    "disruption": true,
+    "event": "GO_B",
+  },
+  "dwells": [],
+  "hot": [
+    "to-b",
+  ],
+  "rings": [],
+  "tokens": [
+    {
+      "at": {
+        "x": 90,
+        "y": 0,
+      },
+      "disruption": true,
+      "tail": 9,
+    },
+  ],
+  "trails": [
+    {
+      "arrow": false,
+      "end": {
+        "x": 40,
+        "y": 0,
+      },
+      "live": false,
+    },
+    {
+      "arrow": false,
+      "end": {
+        "x": 90,
+        "y": 0,
+      },
+      "live": true,
+    },
+  ],
+  "transforms": {},
+}
+`;
+
+exports[`derives the same frame for the same time > final arrival rings 1`] = `
+{
+  "active": [
+    "done",
+    "root",
+  ],
+  "bursts": 1,
+  "caption": {
+    "detail": "→ done",
+    "disruption": false,
+    "event": "GO_DONE",
+  },
+  "dwells": [],
+  "hot": [],
+  "rings": [
+    {
+      "grow": 19.8,
+      "node": "b",
+      "opacity": 0.13,
+      "tone": "disruption",
+    },
+    {
+      "grow": 15.8,
+      "node": "done",
+      "opacity": 0.51,
+      "tone": "success",
+    },
+  ],
+  "tokens": [],
+  "trails": [
+    {
+      "arrow": false,
+      "end": {
+        "x": 40,
+        "y": 0,
+      },
+      "live": false,
+    },
+    {
+      "arrow": true,
+      "end": {
+        "x": 100,
+        "y": 0,
+      },
+      "live": false,
+    },
+    {
+      "arrow": true,
+      "end": {
+        "x": 100,
+        "y": 0,
+      },
+      "live": false,
+    },
+  ],
+  "transforms": {
+    "done": {
+      "dx": 0,
+      "scale": 1.109,
+    },
+  },
+}
+`;
+
+exports[`derives the same frame for the same time > timer dwell 1`] = `
+{
+  "active": [
+    "a",
+    "root",
+  ],
+  "bursts": 0,
+  "caption": {
+    "detail": "",
+    "disruption": false,
+    "event": "waiting · after 2000ms",
+  },
+  "dwells": [
+    {
+      "kind": "timer",
+      "label": "2s",
+      "progress": 0.47,
+    },
+  ],
+  "hot": [],
+  "rings": [
+    {
+      "grow": 15.6,
+      "node": "a",
+      "opacity": 0.39,
+      "tone": "path",
+    },
+  ],
+  "tokens": [],
+  "trails": [
+    {
+      "arrow": false,
+      "end": {
+        "x": 40,
+        "y": 0,
+      },
+      "live": false,
+    },
+  ],
+  "transforms": {
+    "a": {
+      "dx": 0,
+      "scale": 1.051,
+    },
+  },
+}
+`;

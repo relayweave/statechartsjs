@@ -1,0 +1,151 @@
+---
+title: Inspector
+description: The live actor inspector, the inspection recorder and the graph canvas exported from @relayweave/statecharts-explorer/ui.
+---
+
+The inspector draws a running actor's compiled graph, highlights the active states as the actor changes and lists the decisions the runtime made. It is a React component plus a bounded recorder you pass to `createActor` as `inspect`. For how to wire it into an app, read [Inspect what an actor did](/docs/guides/inspect-execution). For what the records mean, read [Inspection](/docs/concepts/inspection).
+
+```ts
+import {
+  ActorInspector,
+  StatechartCanvas,
+  createInspectionRecorder,
+  describeDecision,
+  useInspectionLog,
+} from "@relayweave/statecharts-explorer/ui"
+import type {
+  ActorInspectorProps,
+  InspectedActor,
+  InspectionLog,
+  InspectionRecorder,
+  InspectionRecorderOptions,
+  GraphSelection,
+  LiveTheme,
+  StatechartCanvasProps,
+} from "@relayweave/statecharts-explorer/ui"
+import "@relayweave/statecharts-explorer/ui/live.css"
+```
+
+`react` and `react-dom` 19 or later, `@xyflow/react`, `elkjs` and `lucide-react` are peer dependencies; install them in your app (`npm install react react-dom @xyflow/react elkjs lucide-react`). `live.css` is the only stylesheet the inspector and the canvas need; the [explorer](/docs/reference/explorer) uses `styles.css` instead. The graph is laid out with the same engine as the explorer, through [`ExplorerRuntimeContext`](/docs/reference/explorer#ui), so a test can provide its own `layout` and await it.
+
+## createInspectionRecorder
+
+```ts
+function createInspectionRecorder(
+  options?: InspectionRecorderOptions,
+): InspectionRecorder
+
+interface InspectionRecorderOptions {
+  readonly limit?: number
+  readonly redact?: (record: InspectionEvent) => InspectionEvent | null
+}
+```
+
+Creates a store for inspection records. Pass its `inspect` member to `createActor`. One recorder can serve several actors; every record keeps its `actorId`.
+
+| Option   | Description                                                                                                                                                                                                           |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit`  | Most records kept. Default `200`. When the limit is passed, the oldest record is dropped.                                                                                                                             |
+| `redact` | Called with each record before it is stored. Return the record to keep, or `null` to drop it. The argument is the runtime's own object: return a new one instead of changing it. A throw propagates out of `inspect`. |
+
+Throws `RangeError` with `Inspection recorder limit must be a positive integer, received VALUE.` unless `limit` is a positive safe integer.
+
+A recorder keeps only the structural part of a record's `snapshot`: `value`, `status` and `active`. The context the runtime attaches to a snapshot record is never retained. Event payloads are retained unless `redact` removes them.
+
+| `InspectionRecorder` member | Description                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `limit`                     | The bound in effect.                                                                              |
+| `inspect(record)`           | Stores one record. Pass it as the actor's `inspect` option.                                       |
+| `getLog()`                  | The current [`InspectionLog`](#inspectionlog). The same object is returned until the next change. |
+| `subscribe(listener)`       | Calls `listener` after every change and returns a function that stops it.                         |
+| `clear()`                   | Empties the log and resets `dropped`. Subscribers are notified only if something changed.         |
+
+### InspectionLog
+
+```ts
+interface InspectionLog {
+  readonly records: readonly InspectionEvent[]
+  readonly dropped: number
+}
+```
+
+`records` is oldest first and never longer than `limit`. `dropped` counts the records the bound pushed out since the last `clear()`. Each change publishes a new object, so it works directly as a React external store.
+
+### useInspectionLog
+
+```ts
+function useInspectionLog(recorder: InspectionRecorder): InspectionLog
+```
+
+Subscribes a component to a recorder and re-renders it when the log changes.
+
+## ActorInspector
+
+```ts
+function ActorInspector<E extends EventObject>(
+  props: ActorInspectorProps<E>,
+): ReactElement
+```
+
+Renders the actor's state value and status, the graph with the active states highlighted, optional event buttons and the recent records.
+
+| Prop           | Type                     | Description                                                                                                                                                                                      |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `actor`        | `InspectedActor<E>`      | The actor to watch. Any `Actor` fits. The inspector never starts or stops it.                                                                                                                    |
+| `graph`        | `GraphModel`             | `machine.getGraph()` of the machine the actor runs. Keep the same object between renders: the layout is computed once per graph.                                                                 |
+| `recorder`     | `InspectionRecorder`     | The recorder passed to the actor. Without it the graph shows the active states only, and no records are listed.                                                                                  |
+| `events`       | `readonly E[]`           | Events to offer as buttons. Each is enabled only while the snapshot is `active` and `snapshot.can(event)` is `true`. Without `events` it never calls `actor.send`.                               |
+| `selection`    | `{ selected, onSelect }` | Controls which state or transition is selected, so you can show its details elsewhere. Without it the inspector keeps the selection itself.                                                      |
+| `modeLabel`    | `string`                 | Label in the graph toolbar. Default `"Live · read only"`, or `"Live · events enabled"` with `events`.                                                                                            |
+| `showContext`  | `boolean`                | Show the context as JSON. Default `false`.                                                                                                                                                       |
+| `records`      | `"decisions" \| "all"`   | Which records to list. Default `"decisions"`. `"all"` adds entries, exits, actions, snapshots and every other record, each with its node, transition or invocation id, its event and any detail. |
+| `recent`       | `number`                 | How many records to list. Default `12`, newest first.                                                                                                                                            |
+| `theme`        | `"dark" \| "light"`      | Default `"dark"`.                                                                                                                                                                                |
+| `height`       | `number \| string`       | Height of the graph, in pixels or as a CSS length. A percentage needs a parent with a definite height; in an auto-height parent the graph collapses to nothing.                                  |
+| `zoomOnScroll` | `boolean`                | Default `true`. Set `false` in a scrolling page so the wheel scrolls the page.                                                                                                                   |
+| `maxZoom`      | `number`                 | Default `2`. Also limits `Fit`.                                                                                                                                                                  |
+
+The record list shows the decisions: `event`, `guard`, `transition`, `transition-conflict`, `no-transition`, `forbidden`, the `service-*` records, `timer-fire`, `error`, `completed`, `restored` and `stopped`. Entries, exits, actions and snapshots are kept in the recorder but not listed unless `records` is `"all"`. A `guard` row shows `guard passed` or `guard rejected`. The edges taken by the latest settled step are highlighted in the graph.
+
+In development the canvas warns once through `console.warn` (or the `warn` of [`ExplorerRuntimeContext`](/docs/reference/explorer#explorerruntimecontext)) when `live.css` was not imported or the graph's container has no height. The warnings are silent in production builds.
+
+The record header counts the records kept (`N kept`), including those the default listing does not show; when none of them is a decision, the empty message says how many other records are kept. In the selection panel, state ids are shown as dotted paths and transition ids as their parts separated by `·`.
+
+The inspector reads the actor with `getSnapshot()` and `subscribe()`, so it also works for an actor that has not started: it shows the initial configuration.
+
+## StatechartCanvas
+
+```ts
+function StatechartCanvas(props: StatechartCanvasProps): ReactElement
+```
+
+The graph view the inspector is built on, for hosts that manage the selection and the highlighted states themselves. It draws the compiled graph with React Flow, can expand to fill the window, and shows the details of the selected state or transition.
+
+| Prop                                         | Type                                          | Description                                                                                   |
+| -------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `graph`                                      | `GraphModel`                                  | The graph to draw.                                                                            |
+| `active`                                     | `readonly string[]`                           | State ids to draw as active, as in `snapshot.active`.                                         |
+| `selected`                                   | `GraphSelection \| null`                      | The selected state or transition, `{ type: "node" \| "edge", id }`. The caller owns it.       |
+| `onSelect`                                   | `(selection: GraphSelection \| null) => void` | Called when the user selects something, or with `null` to clear.                              |
+| `records`                                    | `readonly InspectionEvent[]`                  | Records that explain decisions. The edges taken by their latest settled step are highlighted. |
+| `highlightedTransitions`                     | `readonly string[]`                           | Edge ids to highlight instead of those derived from `records`.                                |
+| `ariaLabel`, `modeLabel`                     | `string`                                      | Accessible name of the graph, and the label shown in its toolbar.                             |
+| `theme`, `height`, `zoomOnScroll`, `maxZoom` | as for `ActorInspector`                       | Appearance and wheel behavior.                                                                |
+
+### describeDecision
+
+```ts
+function describeDecision(
+  transitionId: string,
+  records: readonly InspectionEvent[],
+): string
+```
+
+Summarizes what the newest record about a transition says: `SELECTED`, `GUARD REJECTED`, `GUARD PASSED · selection not observed`, `FORBIDDEN · event consumed`, `CONFLICTED · DETAIL`, `OBSERVED`, or `NOT OBSERVED` when no record mentions it. It reads the records only; it never evaluates a guard.
+
+## What the inspector does not do
+
+- It does not own the actor. Create, start and stop it yourself, or with a binding such as [`useActorRef`](/docs/reference/react).
+- It does not send events unless you pass `events`, and only in-process through `actor.send`. There is no network endpoint.
+- It does not redact for you. Context is hidden by default, but event payloads in records are shown as stored. Use `redact`.
+- It shows the graph of the `graph` you pass. It does not check that the actor runs that machine.

@@ -1,0 +1,18 @@
+{
+  "name": "@relayweave/verify-artifacts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "true",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "verify": "tsx src/index.ts"
+  },
+  "devDependencies": {
+    "@relayweave/typescript-config": "workspace:*",
+    "@types/node": "^26.6.12",
+    "esbuild": "0.28.2",
+    "tsx": "^4.23.16"
+  }
+}

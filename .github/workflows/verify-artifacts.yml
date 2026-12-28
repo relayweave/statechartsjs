@@ -1,0 +1,60 @@
+name: Verify artifacts
+
+# Reusable proof that the packed tarballs work in an isolated consumer. CI runs
+# it on every pull request and push to main; the release workflow runs it before
+# anything is published. The matrix pairs each toolchain with the Node it needs:
+# the current toolchain proves the full surface (CLI, explorer, SSR, bundle
+# budgets), the minimum toolchain installs the support-matrix floors (React,
+# TanStack Query core, TypeScript) and runs on the minimum Node.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Current toolchain (Node 24)
+            node-version: 24
+            script: verify:artifacts
+          - name: Minimum toolchain (Node 22)
+            node-version: 22
+            script: verify:artifacts:minimum
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-artifacts-${{ matrix.node-version }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-artifacts-${{ matrix.node-version }}-
+
+      - run: pnpm install --frozen-lockfile
+
+      # The packed consumer installs the published surface, so only the packages
+      # (and their workspace dependencies) need building.
+      - name: Build packages
+        run: pnpm exec turbo run build --filter="./packages/*"
+
+      - name: Verify packed artifacts
+        env:
+          VERIFY_SCRIPT: ${{ matrix.script }}
+        run: pnpm run "$VERIFY_SCRIPT"

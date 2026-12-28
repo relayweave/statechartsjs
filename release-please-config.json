@@ -1,0 +1,51 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "initial-version": "0.1.0",
+  "group-pull-request-title-pattern": "chore(release): release ${branch}",
+  "include-component-in-tag": true,
+  "include-v-in-tag": true,
+  "separate-pull-requests": false,
+  "draft-pull-request": false,
+  "bump-minor-pre-major": true,
+  "plugins": [
+    {
+      "type": "node-workspace",
+      "updatePeerDependencies": true,
+      "merge": false
+    },
+    {
+      "type": "linked-versions",
+      "groupName": "statecharts",
+      "components": [
+        "statecharts",
+        "statecharts-react",
+        "statecharts-query",
+        "statecharts-cli",
+        "statecharts-explorer"
+      ]
+    }
+  ],
+  "packages": {
+    "packages/statecharts": {
+      "component": "statecharts",
+      "package-name": "@relayweave/statecharts"
+    },
+    "packages/statecharts-react": {
+      "component": "statecharts-react",
+      "package-name": "@relayweave/statecharts-react"
+    },
+    "packages/statecharts-query": {
+      "component": "statecharts-query",
+      "package-name": "@relayweave/statecharts-query"
+    },
+    "packages/statecharts-cli": {
+      "component": "statecharts-cli",
+      "package-name": "@relayweave/statecharts-cli"
+    },
+    "packages/statecharts-explorer": {
+      "component": "statecharts-explorer",
+      "package-name": "@relayweave/statecharts-explorer"
+    }
+  }
+}

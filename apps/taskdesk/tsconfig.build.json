@@ -1,0 +1,9 @@
+{
+  "extends": "@relayweave/typescript-config/app.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/main.ts", "src/server/**/*.ts", "src/shared/**/*.ts"],
+  "exclude": ["test", "src/**/*.test.ts", "node_modules", "dist"]
+}

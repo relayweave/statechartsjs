@@ -1,0 +1,10 @@
+{
+  "extends": "@relayweave/typescript-config/app.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client", "react", "react-dom"]
+  },
+  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"]
+}

@@ -1,0 +1,427 @@
+/* Scenario travel and Explore: states driven by the timeline clock. */
+.rx-state-node.motion-visited {
+  border: 1.5px solid var(--rx-path-pending);
+}
+.rx-state-node.motion-active {
+  border: 2px solid var(--rx-path);
+  box-shadow:
+    0 0 0 4px var(--rx-path-ring),
+    0 8px 20px rgba(0, 0, 0, 0.08);
+}
+.rx-state-node.motion-active:not(.has-heat) {
+  background: var(--rx-path-subtle);
+}
+.rx-state-node.motion-active.motion-tone-disruption,
+.rx-state-node.motion-active.motion-tone-failure {
+  border-color: var(--rx-disruption);
+  background: var(--rx-disruption-subtle);
+  box-shadow:
+    0 0 0 4px var(--rx-disruption-ring),
+    0 8px 20px rgba(0, 0, 0, 0.08);
+}
+.rx-state-node.motion-active.motion-tone-success {
+  border-color: var(--rx-success);
+  background: var(--rx-success-subtle);
+  box-shadow:
+    0 0 0 4px var(--rx-success-ring),
+    0 8px 20px rgba(0, 0, 0, 0.08);
+}
+.rx-state-node.motion-active.motion-tone-neutral {
+  border-color: #52525b;
+  background: var(--rx-muted);
+}
+/* Finals keep their double border in the ending's colour. */
+.rx-state-final.motion-active.motion-tone-success {
+  box-shadow:
+    inset 0 0 0 3px var(--rx-success-subtle),
+    inset 0 0 0 4px var(--rx-success),
+    0 0 0 4px var(--rx-success-ring);
+}
+.rx-state-final.motion-active.motion-tone-failure {
+  box-shadow:
+    inset 0 0 0 3px var(--rx-disruption-subtle),
+    inset 0 0 0 4px var(--rx-disruption),
+    0 0 0 4px var(--rx-disruption-ring);
+}
+.rx-state-final.motion-active.motion-tone-neutral {
+  box-shadow:
+    inset 0 0 0 3px var(--rx-muted),
+    inset 0 0 0 4px #52525b;
+}
+/* Containers on the active configuration get an outline only. */
+.rx-state-node.rx-state-compound.motion-active,
+.rx-state-node.rx-state-parallel.motion-active {
+  border: 1.5px solid var(--rx-path-pending);
+  background: rgba(250, 250, 250, 0.9);
+  box-shadow: none;
+}
+.rx-state-node.has-heat {
+  background: rgba(37, 99, 235, var(--rx-heat));
+}
+.rx-state-node.is-never {
+  border: 1.5px dashed var(--rx-unreached);
+  background: var(--rx-unreached-subtle);
+}
+.rx-visit-count {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  color: var(--rx-path-strong);
+  font: 600 10.5px var(--rx-mono);
+}
+.rx-never-caption {
+  position: absolute;
+  bottom: -22px;
+  left: 0;
+  color: var(--rx-unreached-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rx-edge-label.is-hot,
+.rx-scoped-handler.is-hot {
+  border-color: var(--rx-path);
+  background: var(--rx-path);
+  color: #fff;
+  font-weight: 600;
+}
+.rx-edge-label.is-hot {
+  transform: translate(-50%, -50%) scale(1.06);
+}
+.rx-edge-label.is-hot.is-disruption,
+.rx-scoped-handler.is-hot.is-disruption {
+  border-color: var(--rx-disruption);
+  background: var(--rx-disruption);
+}
+.rx-edge-label.is-unreached,
+.rx-scoped-handler.is-unreached {
+  border-color: var(--rx-unreached-border);
+  background: var(--rx-unreached-subtle);
+  color: var(--rx-unreached-text);
+}
+
+/* Overlay in flow coordinates: trails above edges, everything else above states and labels. */
+.rx-motion-trails {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.rx-motion-fx {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.rx-motion-ring,
+.rx-motion-burst,
+.rx-motion-spinner,
+.rx-motion-progress,
+.rx-motion-timer,
+.rx-motion-loop,
+.rx-motion-tail,
+.rx-motion-token,
+.rx-motion-chip {
+  position: absolute;
+  box-sizing: border-box;
+}
+.rx-motion-ring {
+  border: 2px solid;
+}
+.rx-motion-burst {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.rx-motion-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #dbeafe;
+  border-top-color: var(--rx-path);
+  border-radius: 50%;
+}
+.rx-motion-progress {
+  height: 3px;
+  border-radius: 0 0 0 8px;
+  background: var(--rx-path);
+  opacity: 0.6;
+}
+.rx-motion-timer {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: conic-gradient(#18181b var(--rx-timer-angle), #e4e4e7 0);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.rx-motion-timer span {
+  position: absolute;
+  inset: 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--rx-foreground);
+  font: 600 9px var(--rx-mono);
+}
+.rx-motion-loop {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #18181b;
+  color: #fafafa;
+  font: 600 11px var(--rx-mono);
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.rx-motion-tail {
+  border-radius: 50%;
+}
+.rx-motion-token {
+  border: 2px solid #fff;
+  border-radius: 50%;
+}
+.rx-motion-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #fff;
+  font: 600 11px var(--rx-mono);
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.rx-canvas-toolbar .rx-explore-toggle[aria-pressed="true"] {
+  background: var(--rx-path);
+  color: #fff;
+}
+.rx-active-config {
+  position: absolute;
+  top: 60px;
+  left: 12px;
+  z-index: 5;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--rx-border);
+  border-radius: var(--rx-radius-card);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--rx-shadow-toolbar);
+}
+.rx-active-config > span {
+  color: var(--rx-muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.rx-active-config > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rx-active-config code {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid var(--rx-path-ancestor);
+  border-radius: 5px;
+  background: var(--rx-path-subtle);
+  color: var(--rx-path-strong);
+  font: 11.5px var(--rx-mono);
+}
+
+/* Explore panel: replaces the Flows tabs while exploring. */
+.rx-explore-panel {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  overflow: auto;
+}
+.rx-explore-panel > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rx-explore-panel > header strong {
+  margin-right: auto;
+  font-size: 14px;
+}
+.rx-explore-panel > .rx-segmented button {
+  flex: 1;
+}
+.rx-icon-button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--rx-border);
+  border-radius: var(--rx-radius-control);
+  background: #fff;
+  cursor: pointer;
+}
+.rx-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.rx-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--rx-border);
+  border-radius: var(--rx-radius-card);
+}
+.rx-stat > span {
+  color: var(--rx-muted-foreground);
+  font-size: 12px;
+}
+.rx-stat strong {
+  font: 600 18px var(--rx-mono);
+}
+.rx-stat strong small {
+  color: #a1a1aa;
+  font-size: 12px;
+}
+.rx-stat i {
+  height: 4px;
+  display: block;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--rx-muted);
+}
+.rx-stat b {
+  height: 4px;
+  display: block;
+  border-radius: 2px;
+  background: var(--rx-path);
+}
+.rx-stat b.tone-success {
+  background: var(--rx-success);
+}
+.rx-stat b.tone-disruption {
+  background: var(--rx-disruption);
+}
+.rx-explore-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rx-explore-rows h3 {
+  margin: 0;
+  color: var(--rx-muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.rx-explore-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  padding: 10px 12px;
+  border: 1px solid var(--rx-border);
+  border-radius: var(--rx-radius-card);
+  background: #fff;
+}
+.rx-explore-row > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--rx-path-subtle);
+}
+.rx-explore-row.is-running {
+  border-color: var(--rx-path-pending);
+}
+.rx-row-icon {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1.5px solid #d4d4d8;
+  border-radius: 50%;
+  color: #fff;
+}
+.rx-explore-row.is-running .rx-row-icon {
+  border: 2px solid var(--rx-path);
+}
+.rx-explore-row.is-done .rx-row-icon {
+  border: 0;
+  background: var(--rx-success);
+}
+.rx-explore-row.is-done.tone-failure .rx-row-icon {
+  background: var(--rx-disruption);
+}
+.rx-explore-row.is-done.tone-neutral .rx-row-icon {
+  background: #52525b;
+}
+.rx-explore-row.is-loop .rx-row-icon {
+  border: 0;
+  background: #18181b;
+}
+.rx-row-text {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.rx-row-text strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rx-row-text small {
+  color: var(--rx-muted-foreground);
+  font-size: 11.5px;
+}
+.rx-explore-row .rx-ending-badge {
+  position: relative;
+}
+.rx-loop-badge {
+  position: relative;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #18181b;
+  color: #fafafa;
+  font: 500 11px var(--rx-mono);
+}
+.rx-never-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px dashed var(--rx-unreached-border);
+  border-radius: var(--rx-radius-card);
+  background: var(--rx-unreached-subtle);
+}
+.rx-never-callout strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.rx-never-callout code {
+  color: var(--rx-label-text);
+  font: 12px var(--rx-mono);
+  overflow-wrap: anywhere;
+}
+.rx-never-callout small {
+  color: var(--rx-muted-foreground);
+  font-size: 12px;
+}

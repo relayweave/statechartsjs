@@ -1,0 +1,186 @@
+---
+title: Verification
+description: What bounded checks and scenarios explore, what their results mean, and what they cannot prove.
+---
+
+Verification is development tooling that runs your real machine against
+requirements you write, over a **finite** set of events and service outcomes
+that you supply. A **check** searches those sequences and tells you whether a
+requirement failed. A **scenario** replays one sequence you wrote so you can
+review it. Neither proves your application correct. A check proves one narrow
+thing: within the bounds you set, no requirement failed.
+
+Both come from `@relayweave/statecharts/verification`, which the root package
+does not import. To write and run them, see [Check machines](/docs/guides/check-machines)
+and [Explore machines](/docs/guides/explore-machines).
+
+## A check searches bounded sequences
+
+A check takes a machine, the events to try, requirements and bounds.
+
+<include cwd lang="ts" meta='title="publishing.check.ts"'>
+  snippets/concepts/verification.ts#check
+</include>
+
+The checker starts a fresh actor and tries every sequence of operations up to
+`depth`, shortest first. An **operation** is one of:
+
+- sending one of the `events` you listed,
+- delivering a service outcome you declared (see below),
+- firing the next pending timer, and
+- stopping the actor, if you set `stop: true`.
+
+It runs each sequence on the real runtime, from the start, not on a separate
+model of it. After every settled snapshot it evaluates each requirement. A
+requirement is a function from the snapshot to `true` (held) or `false`
+(failed). It is an assertion, not a guard: it can't block or repair a
+transition.
+
+`bounds.depth` limits how many operations a sequence may contain.
+`bounds.executions` limits how many sequences are replayed in total. It counts
+replayed sequences, not distinct states.
+
+### What a check changes about your machine
+
+- **Original actions do not run, and service implementations are replaced.**
+  The check never calls your API or touches your database. It also does not
+  test that your action code works.
+- **Guards, assignments and your requirement functions do run**, so they must
+  be pure and deterministic. A check module is trusted code and not a sandbox.
+- **Time is virtual.** Timers fire when the checker chooses, on a clock it
+  controls, so a one-hour timer costs nothing. Set `timers: false` to leave
+  timer firing out of the search.
+
+## Results
+
+A check reports one of three outcomes.
+
+| Status       | Meaning                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `bounded`    | Every sequence within the bounds was explored and no requirement failed.                                               |
+| `violated`   | A requirement returned `false`, or the actor failed. The report holds a shortest failing sequence.                     |
+| `incomplete` | The search could not finish: the execution budget ran out, a service had no declared outcomes, or a requirement threw. |
+
+**`incomplete` is never a pass.** An empty requirements object is not a pass
+either: `defineCheck` rejects it. In CI, the `statecharts check` command exits
+with 0 when every check is `bounded`, 1 when one is `violated`, and 2 when one
+is `incomplete` or a file failed to load.
+
+### Reading a counterexample
+
+A `violated` report includes `counterexample`: the requirement that failed, and
+a list of frames, one per settled snapshot, each with the step that produced it
+and the state and context afterwards. For the publishing check with the guard
+removed, the steps are the initial snapshot, `APPROVE`, `EDIT` and `PUBLISH`.
+The `PUBLISH` frame is in `published` with `approved: false`.
+
+`replayCheck` runs those steps again on a fresh controlled actor, which is how
+you turn a counterexample into a regression test.
+
+<include cwd lang="ts" meta='title="replay.ts"'>
+  snippets/concepts/verification.ts#counterexample
+</include>
+
+### Bounded is not proof
+
+The unguarded publishing machine needs three operations to fail. Checked with
+`depth: 2`, it reports `bounded`. The bug is real and the check is honest: no
+sequence of two operations fails. A `bounded` result says nothing about longer
+sequences, events or payloads you didn't list, outcomes you didn't declare, or
+anything outside the machine.
+
+<Callout type="warn" title="Bounded checks do not prove correctness">
+
+There is no proof of unbounded behavior, liveness or fairness, and no proof of
+your action code, your HTTP API, a database, a cache or rollback. Results depend
+on the events, inputs and service outcomes you choose. Review requirements
+against what the product needs, and confirm that each check fails on a machine
+you have deliberately broken before you rely on it.
+
+</Callout>
+
+## Declaring service outcomes
+
+A machine that invokes a service can't run it during a check. You declare the
+outcomes to try with `serviceCases`, bound to the same service logic your
+machine uses.
+
+<include cwd lang="ts" meta='title="cancellation.check.ts"'>
+  snippets/concepts/verification.ts#services
+</include>
+
+A promise service takes finite `resolve` and `reject` cases. A callback service
+takes `startup`, `emit` and `error` cases. The checker delivers these outcomes
+at any point they are possible, including **after** the invoking state was left,
+so the runtime's own late-result handling, not a simulated event, decides
+whether a late result can change the machine. With the machine that leaves the
+state on `CANCEL`, the requirement holds. With a machine whose `CANCEL` handler
+only sets a flag, the late `resolve` lands and the check is `violated`.
+
+A service with no declared cases makes the check `incomplete`. An empty list of
+outcomes models a service that stays pending forever.
+
+## Scenarios replay one sequence
+
+A scenario is the other tool: it replays steps you wrote, in order, on the same
+controlled runtime, and records every settled frame together with the
+inspection records.
+
+<include cwd lang="ts" meta='title="retry.scenarios.ts"'>
+  snippets/concepts/verification.ts#scenario
+</include>
+
+A service step refers to the service by invocation order: `service: 1` is the
+second service invocation created during the replay, even if it uses the same
+logic as the first. `outcome` indexes the matching `resolve`, `reject`, `emit`
+or `error` list.
+
+`record()` returns a recording. A step that can't be replayed, such as an
+outcome index that doesn't exist, gives `status: "failed"` with an error
+message instead of throwing. A machine that ends in its own error status still
+counts as `"recorded"`, and the status is visible in the last frame. As with
+checks, original actions and services do not run.
+
+The [explorer](/docs/guides/explore-machines) plays recorded scenarios on any
+machine, including one with no ending, and reports which of its transitions
+they take. Its routes are representative examples, not every path, so a
+transition no scenario takes is uncovered, which is not the same as
+unreachable.
+
+## What this means for you
+
+- **Write the requirement before the check.** A passing check on a vague
+  requirement proves little. State what must never happen.
+- **Choose events and outcomes that matter.** Include the late result, the
+  retry and the cancel, because those are where machines go wrong.
+- **Raise `depth` until the bug you fear needs more steps than you explore,
+  then say so.** Bounded is a statement about the bounds.
+- **Treat `incomplete` like a failure.** Fix the missing outcomes or raise the
+  budget.
+- **Keep check files in version control and review them like code.** They run
+  with the permissions of whoever runs them.
+
+## Related
+
+<Cards>
+  <Card
+    title="Check machines"
+    href="/docs/guides/check-machines"
+    description="Write .check.ts files and run them with the CLI in CI."
+  />
+  <Card
+    title="Explore machines"
+    href="/docs/guides/explore-machines"
+    description="Record scenarios and see coverage in the explorer."
+  />
+  <Card
+    title="Verification reference"
+    href="/docs/reference/verification"
+    description="Every export, option and report field."
+  />
+  <Card
+    title="Boundaries"
+    href="/docs/concepts/boundaries"
+    description="What the runtime and its tools leave to your application."
+  />
+</Cards>

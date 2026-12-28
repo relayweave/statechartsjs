@@ -1,0 +1,132 @@
+---
+title: Concepts
+description: How machines, actors and the execution model behave, so you can predict what a statechart will do before you run it.
+---
+
+The Getting Started pages show you how to build something. These pages explain
+why it behaves the way it does. After reading them you can look at a machine and
+say which transition an event takes, which actions run in which order, and what
+the snapshot contains afterwards.
+
+Concepts describe behavior. They do not walk through tasks: the
+[guides](/docs/guides) do that, and the [reference](/docs/reference) lists every
+option.
+
+## The model
+
+Read these five in order. Each page builds on the one before it.
+
+<Cards>
+  <Card
+    title="States and transitions"
+    href="/docs/concepts/states-and-transitions"
+    description="Events, guards, targets, forbidden and wildcard handlers, and eventless transitions."
+  />
+  <Card
+    title="Machines and actors"
+    href="/docs/concepts/machines-and-actors"
+    description="Definition versus running actor, lifecycle, snapshots, subscriptions, waitFor and emitted events."
+  />
+  <Card
+    title="Context and data"
+    href="/docs/concepts/context-and-data"
+    description="Context, assign, input and output, immutability and the runtime validation boundary."
+  />
+  <Card
+    title="Hierarchy and parallel states"
+    href="/docs/concepts/hierarchy-and-parallel"
+    description="Compound and parallel states, final states, done events and history."
+  />
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="The exact order of a step, the mailbox, settled snapshots and what failures do."
+  />
+</Cards>
+
+## Effects and time
+
+Work that takes time, such as requests and timers, is owned by states.
+
+<Cards>
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="Actions versus services, promises, callbacks, child machines, cancellation and late results."
+  />
+  <Card
+    title="Time and delays"
+    href="/docs/concepts/time-and-delays"
+    description="Delayed transitions, named and dynamic delays, and injected clocks."
+  />
+  <Card
+    title="Composing machines"
+    href="/docs/concepts/composing-machines"
+    description="What a parent can do with child machines and services, and how to coordinate independent actors."
+  />
+</Cards>
+
+## Tooling
+
+What you can do with a machine beyond running it.
+
+<Cards>
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="Checkpoints, and what is and is not safe to resume."
+  />
+  <Card
+    title="Inspection"
+    href="/docs/concepts/inspection"
+    description="The graph protocol and live inspection records."
+  />
+  <Card
+    title="Verification"
+    href="/docs/concepts/verification"
+    description="Bounded checks and scenarios, and what they do and do not show."
+  />
+  <Card
+    title="Boundaries"
+    href="/docs/concepts/boundaries"
+    description="Unsupported features, and the responsibilities the application keeps."
+  />
+</Cards>
+
+## Recommended reading order
+
+1. **Start with the model.** Read [states and transitions](/docs/concepts/states-and-transitions)
+   first, then [machines and actors](/docs/concepts/machines-and-actors). Those
+   two explain everything you used in the quickstart.
+2. **Learn the data and structure.** [Context and data](/docs/concepts/context-and-data)
+   and [hierarchy and parallel states](/docs/concepts/hierarchy-and-parallel)
+   cover the two things most real machines add.
+3. **Read the contract.** The [execution model](/docs/concepts/execution-model)
+   ties everything together. Come back to it whenever an order of actions
+   surprises you.
+4. **Add effects when you need them.** [Services and effects](/docs/concepts/services-and-effects)
+   and [time and delays](/docs/concepts/time-and-delays) matter as soon as a
+   machine calls an API or waits.
+5. **Use the tooling pages as reference.** [Persistence](/docs/concepts/persistence),
+   [inspection](/docs/concepts/inspection), [verification](/docs/concepts/verification)
+   and [boundaries](/docs/concepts/boundaries) explain the guarantees behind each
+   tool. Read the boundaries page before you rely on any of them in production.
+
+## Terms used throughout
+
+| Term             | Meaning                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| Machine          | The definition: states, events and transitions                                                         |
+| Actor            | One running instance of a machine, with its own context                                                |
+| Snapshot         | An immutable view of an actor: state, context and status                                               |
+| Settled snapshot | The snapshot published once an event and everything it caused has finished; subscribers see only these |
+| State            | A named situation the machine is in                                                                    |
+| Event            | An object with a string `type` that you send to an actor                                               |
+| Transition       | A rule that moves the machine, or only runs actions, on an event                                       |
+| Guard            | A synchronous check that decides whether a transition applies                                          |
+| Action           | Work done during a transition: update context, raise or emit events                                    |
+| Service          | An invoked promise, callback or child machine owned by a state                                         |
+| Context          | The data a machine owns, changed only by `assign`                                                      |
+| Checkpoint       | A persisted snapshot of an actor, which you can resume from                                            |
+| Scenario         | A code-defined sequence of steps run against the real machine                                          |
+| Check            | A bounded verification of a requirement against a machine                                              |

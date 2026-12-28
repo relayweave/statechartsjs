@@ -1,0 +1,239 @@
+---
+title: Hierarchy and parallel states
+description: Nest states to share behavior, run independent regions side by side, mark completion with final states, and return to where you left with history.
+---
+
+import {
+  editorMachine,
+  orderMachine,
+  readerMachine,
+  releaseMachine,
+} from "@snippets/concepts/hierarchy-and-parallel"
+
+A flat list of states grows quickly: every new feature multiplies it. Statecharts
+add two structures. **Nesting** lets child states inherit the behavior of their
+parent. **Parallel regions** let independent parts of a workflow each keep their
+own state. This page explains both, plus the **final** states that signal
+completion and the **history** states that remember where you were.
+
+## State kinds
+
+The `type` of a state decides how it behaves. You rarely write it: a state with
+`states` is compound and a state without is atomic.
+
+| Kind     | How you write it                | What it means                                             |
+| -------- | ------------------------------- | --------------------------------------------------------- |
+| Atomic   | No `states`                     | A leaf. The machine is in it or it is not.                |
+| Compound | `states` and `initial`          | Exactly one child is active whenever the parent is.       |
+| Parallel | `type: "parallel"` and `states` | Every child (region) is active at the same time.          |
+| Final    | `type: "final"`                 | The enclosing state is complete. It cannot handle events. |
+| History  | `type: "history"`               | A pseudostate that re-enters what its parent last held.   |
+
+The compiler enforces the structure when you create the machine: a compound
+state needs `initial`, `initial` is only valid on compound states (an empty `states` map with `initial`
+is reported as having no child to start in), a final
+state cannot have `on`, a parallel state needs regions, and `onDone` belongs
+only to non-root compound and parallel states.
+
+## Compound states
+
+A compound state contains child states and names which one is active first with
+`initial`. The machine is in the parent and in exactly one of its children, and
+the snapshot says so:
+
+- `snapshot.value` nests: `{ checkout: "address" }`.
+- `snapshot.matches("checkout")` is `true` for the parent and for any child.
+  `matches("checkout.address")` and `matches({ checkout: "address" })` check the
+  full path. A bare `matches("address")` would be `false`, so the compiler
+  rejects it: you name the path.
+- `snapshot.active` lists every active state, ancestors included.
+
+<include cwd lang="ts" meta='title="order.ts"'>
+  snippets/concepts/hierarchy-and-parallel.ts#compound
+</include>
+
+For a machine created with `setup(...).createMachine`, the snapshot's `matches`
+accepts only the dotted paths of states you declared, and the matching object
+form. A misspelled or incomplete path is a compile error instead of a silent
+`false`. The [typing guide](/docs/guides/typing-machines#check-state-paths)
+shows the same check on a machine with nested handlers.
+
+<include cwd lang="ts" meta='title="order-matches.ts"'>
+  snippets/concepts/hierarchy-and-parallel.ts#typed-matches
+</include>
+
+<MachineDemo
+  machine={orderMachine}
+  events={[
+    { type: "NEXT" },
+    { type: "BACK" },
+    { type: "PLACE" },
+    { type: "CANCEL" },
+  ]}
+/>
+
+Nesting gives you two things.
+
+**Shared handlers.** `CANCEL` is declared once on `checkout`, and every child
+inherits it. A child that handles `CANCEL` itself overrides the parent. See
+[which handler wins](/docs/concepts/states-and-transitions#which-handler-wins).
+
+**Retained parents.** A transition between siblings does not touch their parent.
+Moving from `address` to `payment` runs the exit of `address` and the entry of
+`payment` and nothing else: `checkout`'s entry actions, timers and services keep
+going. A transition that leaves the parent exits the children first, then the
+parent, and enters the target's ancestors before the target itself. The
+[execution model](/docs/concepts/execution-model) states the full order.
+
+## Final states and done
+
+A **final** state means "the enclosing state has finished its work". Entering
+one does two things:
+
+- Its parent completes, and the parent's `onDone` transition runs. In the
+  machine above, reaching `placed` makes `checkout` complete, and `onDone`
+  immediately moves to `confirmed`. You never see `placed` in a snapshot.
+- Its `output`, if it has one, travels with the done event as `event.output`.
+  The `onDone` handler above reads it and stores the receipt. `output` is
+  `unknown` there: narrow it before you use it.
+
+A final state at the top level completes the whole machine. The actor's `status`
+becomes `"done"` and its machine-level `output` becomes `snapshot.output`. See
+[machines and actors](/docs/concepts/machines-and-actors#lifecycle).
+
+## Parallel states
+
+A parallel state has no `initial`. Entering it enters every child, called a
+**region**, and each region is a compound state with its own active child. The
+value is a map from region to its state.
+
+<include cwd lang="ts" meta='title="editor.ts"'>
+  snippets/concepts/hierarchy-and-parallel.ts#parallel
+</include>
+
+Edit the document, then compare **PANIC** with **DISCONNECT**. **PANIC** is
+handled by both regions, so both move in the same step and subscribers get one
+snapshot. **SAVE** is enabled only while the `document` region is `dirty`.
+
+<MachineDemo
+  machine={editorMachine}
+  events={[
+    { type: "EDIT" },
+    { type: "SAVE" },
+    { type: "DISCONNECT" },
+    { type: "RECONNECT" },
+    { type: "PANIC" },
+  ]}
+/>
+
+The rules for events in parallel states:
+
+- Each region looks for a handler on its own. An event can move one region, several
+  or none. Regions that do not handle it stay where they are.
+- A handler on the parallel state itself runs only when no region handles the
+  event.
+- A forbidden handler in one region consumes the event for that region only.
+  Other regions still react.
+- When transitions in different regions would exit the same state, for example
+  both leave the parallel state, only one can run. The region that comes first in
+  the definition wins, and the other transition is dropped.
+
+Regions are independent in what they track, not in how they run. They share one
+context, and all their transitions for an event belong to the same step.
+
+### Parallel completion
+
+A parallel state is complete when every region is in a final state. Until then
+`onDone` does not run. Here the release is `ready` only once the build has passed
+and the review is approved, in either order.
+
+<include cwd lang="ts" meta='title="release.ts"'>
+  snippets/concepts/hierarchy-and-parallel.ts#parallelDone
+</include>
+
+<MachineDemo
+  machine={releaseMachine}
+  events={[{ type: "BUILD_PASSED" }, { type: "REVIEW_APPROVED" }]}
+/>
+
+In the explorer, play the recorded scenario for this machine: the review is
+approved before the build passes, and the release still reaches `ready`.
+
+<ExplorerFrame machine="release" height={540} />
+
+## History
+
+Leaving a state forgets where you were in it. A **history** state keeps that
+memory. When a state with history children exits, the runtime records which of
+its descendants were active. A transition that targets the history state then
+re-enters what was recorded instead of the parent's `initial`.
+
+- **Shallow** history (`history: "shallow"`, the default) restores the parent's
+  active child. That child starts in its own `initial` state.
+- **Deep** history (`history: "deep"`) restores the full configuration below the
+  parent, however deep.
+
+A history state has no behavior of its own. It is a target, and the machine is
+never "in" it. Before the parent has exited for the first time there is nothing
+to restore, so the history state enters its `target` if you gave it one, for
+example `{ type: "history", target: "reading" }`. Without a `target` it enters
+the parent's `initial` child. Targeting the parent itself, as **RESTART** does
+below, bypasses history.
+
+<include cwd lang="ts" meta='title="reader.ts"'>
+  snippets/concepts/hierarchy-and-parallel.ts#history
+</include>
+
+Click **EDIT**, **NEXT**, **PAUSE**. Then compare **RESUME** (shallow: back in
+`editing`, but at its first step `title`) with **RESUME_DEEP** (deep: back in
+`body`) and **RESTART** (history ignored).
+
+<MachineDemo
+  machine={readerMachine}
+  events={[
+    { type: "EDIT" },
+    { type: "NEXT" },
+    { type: "PAUSE" },
+    { type: "RESUME" },
+    { type: "RESUME_DEEP" },
+    { type: "RESTART" },
+  ]}
+/>
+
+The runtime stores what each history state recorded in `snapshot.history`. Treat
+that field as engine-owned data: it is read-only, you do not edit it, and it is
+part of a [checkpoint](/docs/concepts/persistence).
+
+## What this means for you
+
+- Put behavior that applies to a group of states on their parent. Repeating
+  `CANCEL` in every child is a sign you want a compound state.
+- Use `matches("a.b")` or an object, not string comparison on `snapshot.value`:
+  the shape of `value` depends on the hierarchy.
+- Do not model "two things happen at once" with a flat state for every
+  combination. Use parallel regions and let each region stay small.
+- A final state directly under a compound state rarely shows up in a snapshot:
+  the parent's `onDone` usually moves on in the same step. In a parallel region
+  it stays visible until every region is final.
+- History remembers the last configuration the parent exited with. It is not a
+  log of events.
+
+## Learn more
+
+<Cards>
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="Exit, action and entry order across a hierarchy."
+  />
+  <Card
+    title="Machine config reference"
+    href="/docs/reference/machine-config"
+    description="State types, initial, history and onDone."
+  />
+  <Card
+    title="Explore machines"
+    href="/docs/guides/explore-machines"
+    description="See every path through a hierarchical machine."
+  />
+</Cards>

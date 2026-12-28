@@ -1,0 +1,20 @@
+{
+  "title": "Concepts",
+  "pages": [
+    "---The model---",
+    "states-and-transitions",
+    "machines-and-actors",
+    "context-and-data",
+    "hierarchy-and-parallel",
+    "execution-model",
+    "---Effects and time---",
+    "services-and-effects",
+    "composing-machines",
+    "time-and-delays",
+    "---Tooling---",
+    "persistence",
+    "inspection",
+    "verification",
+    "boundaries"
+  ]
+}

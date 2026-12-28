@@ -1,0 +1,197 @@
+---
+title: Test a machine
+description: Test transitions, timers, services and waiting code deterministically, without sleeping or touching the network.
+---
+
+Use this guide to test a machine's behavior without real time and without real
+requests. Each technique below isolates one source of nondeterminism and has its
+own runnable test. The samples use the `uploader` machine, which starts an upload
+when a file is picked, tracks it, and gives up after five seconds.
+
+<include cwd lang="ts" meta='title="uploader.ts"'>
+  snippets/guides/testing.ts#machine
+</include>
+
+The test samples import `createActor`, `fromPromise`, `initialTransition`,
+`transition` and `waitFor` from `@relayweave/statecharts`, and `expect`, `test`
+and `vi` from your test runner. The runner is not part of the library: any runner
+works.
+
+<Steps>
+
+<Step>
+
+### Plan a transition without an actor
+
+`initialTransition(machine)` and `transition(machine, snapshot, event)` are pure.
+They return `[snapshot, effects]`: the next snapshot and a list that describes
+the imperative work an actor would do. The pure planner runs guards and
+assignments; it never calls an action, starts a service, or sets a timer.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#pure
+</include>
+
+- The snapshot you pass in is not changed. A call that changes something
+  returns a new snapshot; a call that changes nothing returns the snapshot you
+  passed in.
+- An effect is a record with a `type`. Here you see an `action` named `track` and
+  a `start` for the `uploading` state's service and timer.
+- An event that a guard rejects returns the same snapshot object and no
+  effects.
+
+Use pure transitions for the bulk of your tests: they need no `async`, no clock,
+and no cleanup.
+
+</Step>
+
+<Step>
+
+### Run an actor with `effects: false`
+
+Use `effects: false` when you want a real actor, with subscriptions and a
+sequence of events, but no side effects. The actor still evaluates guards and
+assignments. It does not call actions, start
+services or schedule timers.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#no-effects
+</include>
+
+<Callout type="warn">
+  `effects: false` is not a sandbox. Your guards and assignment functions still
+  run, so an impure guard still has its side effect. A simulation actor also
+  cannot be checkpointed: `getPersistedSnapshot()` throws.
+</Callout>
+
+</Step>
+
+<Step>
+
+### Control time with an injected `Clock`
+
+A `Clock` has `setTimeout`, `clearTimeout` and an optional `now`. Give the actor
+your own and nothing in the test waits. This one only moves when you call
+`advance`:
+
+<include cwd lang="ts" meta='title="manual-clock.ts"'>
+  snippets/guides/testing.ts#clock
+</include>
+
+Now the five-second timeout is an assertion, not a wait:
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#clock-test
+</include>
+
+Leaving `uploading`, here because the timer fired, aborts the service's signal
+and clears the pending timer. Sending `CANCEL` clears the timer too.
+
+</Step>
+
+<Step>
+
+### Replace services with controlled fakes
+
+`provide` replaces a registered service without changing the machine, as
+[Type your machines](/docs/guides/typing-machines#swap-implementations-with-provide)
+shows. A controlled fake records its calls and gives you the resolver, so the
+test decides when the request finishes and how.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#controlled
+</include>
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#controlled-test
+</include>
+
+The same fake can call `reject` to test the failure path, or read `signal` to
+check that cancellation reached the service.
+
+</Step>
+
+<Step>
+
+### Wait for a state with `waitFor`
+
+`waitFor(actor, predicate, options)` returns a promise for the first snapshot
+that satisfies `predicate`. Use it instead of polling or sleeping. It checks the
+current snapshot first, so it resolves at once if the actor is already there.
+
+`waitFor` only observes. It never starts or stops the actor, so a failed or
+timed-out wait leaves the actor exactly as it was.
+
+<Tabs items={["Timeout", "Abort signal", "Lifecycle"]}>
+<Tab value="Timeout">
+
+`timeout` rejects with a `WaitForTimeoutError` (message `Timeout of 1000 ms
+exceeded`, plus a `timeout` property), so you can check it with `instanceof`
+instead of matching the message. Pass `clock` to own that
+timer independently of the actor's clock.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#wait-timeout
+</include>
+
+</Tab>
+<Tab value="Abort signal">
+
+`signal` cancels only the wait. It rejects with `signal.reason`, including when
+the signal is already aborted.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#wait-signal
+</include>
+
+</Tab>
+<Tab value="Lifecycle">
+
+You can call `waitFor` before `start()`. If the actor stops before the
+predicate matches, the promise rejects.
+
+<include cwd lang="ts" meta='title="uploader.test.ts"'>
+  snippets/guides/testing.test.ts#wait-lifecycle
+</include>
+
+</Tab>
+</Tabs>
+
+If the predicate throws, the wait rejects with that error and the actor keeps
+running.
+
+</Step>
+
+</Steps>
+
+## Variations
+
+- **Snapshot questions.** `snapshot.can(event)` answers whether the current state
+  would handle an event, which tests a guard without sending the event.
+- **Pure over actors.** Prefer `transition` for decision logic and an actor only
+  when the test needs subscriptions, services or timers.
+- **Both paths agree.** A pure transition and an actor with `effects: false`
+  produce the same state and context for the same events.
+
+## Troubleshooting
+
+| Symptom                    | Cause and fix                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `waitFor` never settles    | The predicate never matches and there is no `timeout` (default `Infinity`). Add one.  |
+| A timer test fires nothing | The actor was created without your `clock` option.                                    |
+| Your fake is never called  | The machine was not built with `provide`, or `effects: false` suppressed the service. |
+
+## Related
+
+<Cards>
+  <Card
+    title="Time and delays"
+    href="/docs/concepts/time-and-delays"
+    description="How delays and clocks work."
+  />
+  <Card
+    title="Check machines"
+    href="/docs/guides/check-machines"
+    description="Bounded checks over many event sequences, beyond example tests."
+  />
+</Cards>

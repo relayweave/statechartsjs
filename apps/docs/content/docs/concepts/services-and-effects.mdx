@@ -1,0 +1,194 @@
+---
+title: Services and effects
+description: How actions differ from services, and how a service's lifetime follows the state that invokes it.
+---
+
+An **action** is a synchronous side effect that runs once when a transition
+fires. A **service** is asynchronous work (a promise, a callback stream or a
+child machine) that a state **invokes**. The state owns the service: entering
+the state starts it, and leaving the state cancels it and ignores anything it
+produces afterwards.
+
+All samples on this page import from `@relayweave/statecharts`. After this
+page you can predict when a service starts, what ends it, and what happens to a
+result that arrives after it was cancelled.
+
+## Actions are synchronous and unowned
+
+An action receives the [context](/docs/concepts/context-and-data) and the
+event, runs to completion, and its return value is ignored. Entry, exit and
+transition actions all work this way.
+
+<include cwd lang="ts" meta='title="checkout.ts"'>
+  snippets/concepts/services-and-effects.ts#actions
+</include>
+
+Running this machine through `ADD`, `ADD`, `PAY` calls `audit` with
+`"exit shopping"`, `"pay 2"` and `"enter paid"`, in that order.
+
+An action has no lifetime. Nothing tracks what it started, so nothing can
+cancel it, and nothing keeps its result from landing after the state it belonged
+to has gone. That is why an action must not start asynchronous work. If an
+action returns a promise, the runtime fails the actor with an error that tells
+you to use an invoked `fromPromise` or `fromCallback` service instead.
+
+|                   | Action                             | Service                                             |
+| ----------------- | ---------------------------------- | --------------------------------------------------- |
+| Runs              | During a transition                | While a state is active                             |
+| Timing            | Synchronous                        | Asynchronous                                        |
+| Produces          | Nothing (use `assign` for context) | One result, a stream of events, or a child's output |
+| Owned by          | No one                             | The invoking state                                  |
+| Cancelled on exit | Not applicable                     | Yes, cooperatively                                  |
+
+## Promise services
+
+`fromPromise` wraps one asynchronous operation. The state declares it with
+`invoke`, and the four fields you use are:
+
+| Field                | Meaning                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src`                | A registered service name (as below), or the logic itself                                              |
+| `id`                 | The invocation's name. It appears in `onDone` and `onError` events, inspection records and checkpoints |
+| `input`              | A value, or a function of context and event, that becomes the service's `input`                        |
+| `onDone` / `onError` | Transitions for success and failure                                                                    |
+
+<include cwd lang="ts" meta='title="editor.ts"'>
+  snippets/concepts/services-and-effects.ts#promise
+</include>
+
+The service function receives `{ input, signal }`. It is not called until a
+transition enters `saving`, and `input` is read at that moment. `onDone`
+receives the resolved value as `event.output`, typed from the service. `onError`
+receives the rejection as `event.error`, which is `unknown` because anything
+can be thrown.
+
+If a state invokes a service and declares no `onError`, a rejection is an
+unhandled failure: the actor moves to the `"error"` status and stops processing
+events.
+
+## A state owns what it invokes
+
+A service lives exactly as long as the state that declares it stays active:
+
+- It starts when the state is entered.
+- It is cancelled when the state is exited, when the actor reaches a final
+  state, when the actor errors, or when you call `stop()`.
+- A parent state's service keeps running while its **child** states change. The
+  service is retained until the parent itself is exited.
+- A transition with `reenter: true` exits and re-enters the state, so the old
+  invocation is cancelled and a new one starts.
+
+<Mermaid
+  chart={`sequenceDiagram
+  participant A as Actor
+  participant S as saving state
+  participant R as request()
+  A->>S: SAVE (enter)
+  S->>R: start(input, signal)
+  A->>S: CANCEL (exit)
+  S->>R: signal.abort()
+  R-->>A: resolve("late") is ignored
+`}
+/>
+
+## Cancellation is cooperative
+
+On exit the runtime does two things. It aborts the service's `AbortSignal`, so
+a producer that listens (for example by passing the signal to `fetch`) can stop
+its work. And it marks the invocation as finished, so nothing the service
+produces afterwards can change the actor.
+
+The second guarantee does not depend on the first. A producer that never reads
+`signal` still cannot affect the machine once its state has been left: a late
+resolution and a late rejection are both dropped. Results from a previous
+invocation are also dropped after a `reenter`, so only the newest invocation's
+result can complete the state.
+
+The signal aborts when the invocation ends for any reason, including normal
+completion. Treat `signal.aborted` as "this invocation is over", not as "someone
+cancelled it".
+
+<Callout type="warn" title="Cancellation is not rollback">
+
+Aborting the signal asks the producer to stop. It does not undo a request that
+already left the machine. If `request` has sent a write and the server has
+committed it, leaving `saving` neither reverses it nor tells you whether it
+happened. Design writes so the application can reconcile them, for example with
+an operation ID the server deduplicates. Retries are the application's choice
+too: a rejection goes to `onError`, and the machine does not retry on its own.
+
+</Callout>
+
+## Callback services
+
+`fromCallback` wraps a source that produces many events over time, such as a
+subscription. Its function receives `{ input, signal, sendBack, sendError }`
+and may return a **disposer**.
+
+<include cwd lang="ts" meta='title="ticker.ts"'>
+  snippets/concepts/services-and-effects.ts#callback
+</include>
+
+- `sendBack(event)` delivers an event to the invoking machine, as if it had
+  been sent from outside. The event must belong to the machine's event union.
+- `sendError(error)` reports a failure asynchronously and follows `onError`.
+- Sending events never completes the invocation. A callback service has no
+  `onDone`; it ends when its state is exited.
+- The disposer is called exactly once, whether the state exits, the actor stops
+  or a `sendError` ends the invocation. It must return synchronously.
+- After disposal, `sendBack` and `sendError` do nothing. A producer that fires
+  once more after it was told to stop cannot move the machine.
+
+## Child machines
+
+A state can invoke another machine. The child starts with the `input` you give
+it, runs on the same clock as its parent, and, when it reaches a final state,
+completes the invocation with its `output`.
+
+<include cwd lang="ts" meta='title="order.ts"'>
+  snippets/concepts/services-and-effects.ts#child
+</include>
+
+Leaving `confirming` before the child finishes stops the child and cancels its
+timers. The parent and the child do not exchange events: a child does not see
+the parent's events, and the only data that crosses is `input` in and `output`
+out. For what a parent can and cannot do with a child, and how to connect
+independent actors, see [Composing machines](/docs/concepts/composing-machines).
+
+## What this means for you
+
+- **Put asynchronous work in a service, not an action.** Only services are
+  cancelled and filtered for you.
+- **Pass the `signal` to what you call.** It is how the work stops early. It is
+  not required for correctness, only for efficiency.
+- **Keep external effects reconcilable.** Cancellation never rolls back a
+  server write, and a retry may repeat one.
+- **Handle `onError` where failure is expected.** An unhandled rejection ends
+  the actor.
+- **Choose the state that owns the work.** Declare the service on the parent if
+  it should survive moves between child states.
+
+## Related
+
+<Cards>
+  <Card
+    title="Time and delays"
+    href="/docs/concepts/time-and-delays"
+    description="Timers follow the same ownership rules as services."
+  />
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="What happens to pending services when you checkpoint and resume."
+  />
+  <Card
+    title="Call an API"
+    href="/docs/guides/calling-apis"
+    description="Use fromPromise with AbortSignal, retries and error handling."
+  />
+  <Card
+    title="Test machines"
+    href="/docs/guides/testing"
+    description="Control services and time in tests."
+  />
+</Cards>

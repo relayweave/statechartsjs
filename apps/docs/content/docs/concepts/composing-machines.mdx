@@ -1,0 +1,220 @@
+---
+title: Composing machines
+description: What a parent machine can and cannot do with an invoked child, and how to connect independent actors and external sources yourself.
+---
+
+A **child machine** is a [service](/docs/concepts/services-and-effects) that a
+state invokes. The boundary between parent and child is narrow: the parent gives
+the child an `input`, and the child gives back an `output` when it finishes.
+Nothing else crosses. The parent cannot look up the child, send it events or
+hear its emitted events.
+
+When two parts of your application need to talk during their lifetimes, you
+connect them yourself with the public [actor](/docs/concepts/machines-and-actors)
+methods and, where the receiving machine should own the connection, a callback
+service. After this page you can choose between the three patterns and predict
+what each one does when something stops, fails or restarts.
+
+All samples import from `@relayweave/statecharts`.
+
+## The boundary at a glance
+
+This table covers everything a state can do with the service it invokes.
+
+|                           | Child machine                                                       | Promise service                            | Callback service                                     |
+| ------------------------- | ------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------- |
+| Data in at start          | `input`, typed by the child's `setup` types                         | `input` in `{ input, signal }`             | `input` in `{ input, signal, sendBack, sendError }`  |
+| Data in while running     | None                                                                | None                                       | None                                                 |
+| Result                    | `onDone` with the child's `output`, when it reaches a final state   | `onDone` with the resolved value           | None: it never completes                             |
+| Failure                   | `onError`, when the child fails and does not handle it itself       | `onError` with the rejection               | `onError` after `sendError`, or a throw during setup |
+| Events back to the parent | None                                                                | None                                       | `sendBack(event)`, from the parent's event union     |
+| Emitted events            | Not forwarded: the parent's `on` never hears them                   | Cannot emit                                | Cannot emit                                          |
+| Stop and cancel           | The child stops, with its timers and services, when the state exits | `signal` aborts; later results are ignored | `signal` aborts; the disposer runs once              |
+| Addressing                | None: `id` only names the invocation in done and error events       | Same                                       | Same                                                 |
+| Checkpoint                | The child's state is saved and resumed                              | Input saved; restart needs your approval   | Input saved; restart needs your approval             |
+
+"Data in while running" is "None" in every column. A parent's events never reach
+a child, and a callback service receives no events from the machine. The only
+inbound data is the `input` read when the state is entered.
+
+## Invoke a child for a sub-workflow
+
+Use a child machine when part of a workflow has its own states and should
+produce one result. The parent passes input, waits, and receives the output.
+
+<include cwd lang="ts" meta='title="payment.ts"'>
+  snippets/concepts/composing-machines.ts#child
+</include>
+
+The parent's `input` function runs when `paying` is entered and reads the
+parent's context. The child declares `types.input` and `types.output`, so
+`done.output` in the parent's `onDone` is a `PaymentResult`, not `unknown`.
+Entering `paying` starts the child, which starts its own `authorization`
+service.
+
+<Mermaid
+  chart={`sequenceDiagram
+  participant P as order (parent)
+  participant C as payment (child)
+  participant A as authorize()
+  P->>C: start with input { amountCents }
+  C->>A: start(amountCents, signal)
+  A-->>C: resolve("A-1")
+  C-->>P: relayweave.done.actor.payment { output }
+`}
+/>
+
+Three rules decide what the parent sees:
+
+- **A failure the child handles is a result.** In `payment`, a rejected
+  authorization goes to the child's own `onError` and finishes with
+  `outcome: "declined"`. The parent receives `onDone`, not `onError`.
+- **A failure the child does not handle is the parent's `onError`.** If the
+  child has no handler for its own service's failure, the child fails, and the
+  parent receives `event.error`. A parent without an `onError` then fails too.
+- **Leaving the invoking state stops the child.** `ABORT` exits `paying`, which
+  stops the child and aborts the `signal` of the service inside it. If
+  `authorize` resolves afterwards, the result is ignored.
+
+The invocation `id` (`"payment"` here) is a name, not a handle. It appears in the
+completion event type, `relayweave.done.actor.payment`, in inspection records and
+in checkpoints.
+
+### Checkpoints include the child
+
+A [checkpoint](/docs/concepts/persistence) of the parent contains the child's
+state. Both machines need a `version`, and restoring needs a `childContext`
+decoder. A pending promise or callback service inside the child is not resumed on
+its own: restoring throws unless `restartInvocations` approves it (or the
+service is declared `restartSafe`), and the approved service restarts with the
+input saved at entry. For `order` above, the
+policy sees the path `["payment", "authorization"]`.
+
+## Coordinate two independent actors
+
+Use this when two machines have separate lifetimes, for example a cart that lives
+for a session and a shipping process that lives for a shift. Neither machine
+invokes the other. Your application creates both actors and connects them with
+two public methods:
+
+- `actor.on(type, listener)` hears an event the machine `emit`s.
+- `actor.subscribe(...)` hears snapshots, and `complete` when the actor finishes
+  or stops.
+
+<include cwd lang="ts" meta='title="fulfilment.ts"'>
+  snippets/concepts/composing-machines.ts#relay
+</include>
+
+The listener calls `shipping.send(...)`, so a `checkedOut` event from the cart is
+a `PREPARE` event for shipping. The emit runs inside the cart's own step, so
+shipping has already processed `PREPARE` by the time `cart.send(...)` returns.
+
+<Mermaid
+  chart={`sequenceDiagram
+  participant C as cart actor
+  participant W as your wiring
+  participant S as shipping actor
+  C->>W: emit checkedOut { orderId }
+  W->>S: send PREPARE { orderId }
+  Note over C,S: both steps finish before cart.send() returns
+`}
+/>
+
+The application owns everything about the connection:
+
+- **Creation and start.** The runtime never creates the second actor for you.
+- **Cleanup.** `unsubscribe()` ends a listener. After `disconnect()`, both actors
+  keep running and nothing flows between them.
+- **Stop.** Stopping or finishing one actor does not stop the other. In
+  `createFulfilment`, shipping closes because the `complete` handler sends it
+  `SHUT`, and `complete` fires when the cart finishes or when you stop it. Two
+  actors with no wiring stay independent.
+- **Delivery.** If the receiving actor has stopped, `send` is ignored without an
+  error, and the sender carries on.
+
+Because each actor runs its own steps, the two do not share run-to-completion.
+Each applies one event fully before the next, but the order between actors is the
+order your calls happen in.
+
+## Bridge a source into a state with a callback service
+
+Use a callback service when the receiving machine should own the connection: it
+listens only while it is in a particular state, and the subscription ends when it
+leaves. The source can be anything you control, such as a socket, a store or
+another actor's output.
+
+<include cwd lang="ts" meta='title="worker.ts"'>
+  snippets/concepts/composing-machines.ts#bridge
+</include>
+
+Here the cart's `checkedOut` event is published on a bus, and the worker machine
+subscribes to the bus from its `listening` state:
+
+- Entering `listening` subscribes. The disposer returned from the callback
+  unsubscribes, and the runtime calls it once when the state exits or the actor
+  stops.
+- `sendBack(event)` delivers into the worker's mailbox like `send`, and the
+  `JOB` handler runs. After disposal, `sendBack` does nothing.
+- While the worker is `paused`, it is not subscribed. This bus does not buffer,
+  so a job published then is lost. If you need it kept, keep it in the producer
+  and have the service read it on entry.
+
+A callback service has one direction in the runtime: `sendBack` and `sendError`
+carry data out of it, and the machine cannot push data into a running service.
+`sendError(error)` ends the invocation and follows `onError`.
+
+## What is not supported
+
+These do not exist in this version, and the table above is not missing a row:
+
+- Dynamic spawning: actors are created by `createActor` or invoked from a
+  declared state, never spawned from an action.
+- A handle to a child: no child lookup on the actor or the snapshot, and no
+  `getSnapshot` or `subscribe` on a child.
+- Sending to a child, forwarding events to it, or sending from a child to its
+  parent.
+- Child emitted events reaching the parent's `on` listeners.
+- A callback or promise service that receives events from the machine while it
+  runs.
+- A shared registry or system for looking up actors by name.
+- Shared context. Each machine and each invocation has its own context, and data
+  crosses only as `input`, `output` and `sendBack` payloads.
+
+## What this means for you
+
+- **Model a sub-workflow as a child only when `input` and `output` are enough.**
+  If the parent must steer the child while it runs, split them into two actors.
+- **Handle failures where you can decide.** A child that handles its own failure
+  reports a result. One that does not hands the failure to the parent.
+- **Own both ends of an actor-to-actor connection.** Keep the `Subscription`
+  values, call `unsubscribe()` when the connection ends, and stop each actor
+  yourself.
+- **Do not assume delivery.** A listener that sends to a stopped actor, or a bus
+  with no subscriber, drops the event silently.
+- **Keep service input small and JSON-safe if you checkpoint.** Restarted
+  services receive the saved input, not a recomputed one.
+
+## Related
+
+<Cards>
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="Service lifetimes, cancellation and late results."
+  />
+  <Card
+    title="Machines and actors"
+    href="/docs/concepts/machines-and-actors"
+    description="The actor methods used to connect actors: on, subscribe and send."
+  />
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="Child recovery, decoders and restart approval."
+  />
+  <Card
+    title="Boundaries"
+    href="/docs/concepts/boundaries"
+    description="What the library does not do and what the application owns."
+  />
+</Cards>

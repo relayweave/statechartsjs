@@ -1,0 +1,608 @@
+---
+title: Core exports
+description: Every export of the @relayweave/statecharts root entry point, with signatures, errors and links to the page that documents each.
+---
+
+The root entry point of `@relayweave/statecharts` exports 16 functions, two error classes and a set of types. This page documents the functions, the classes and the helper types. Types that belong to a larger surface are documented on that surface's page; the [export index](#export-index) lists where each one lives.
+
+```ts
+import { createMachine, createActor } from "@relayweave/statecharts"
+```
+
+The package has two entry points: this one and [`@relayweave/statecharts/verification`](/docs/reference/verification). It has no runtime dependencies. Signatures below keep the type parameters that decide inference and drop type-level plumbing that has no effect on call sites.
+
+<Callout type="info">
+  Runtime errors from the compiler and the persistence parser are `TypeError`
+  instances whose message starts with the path of the offending value. Paths
+  follow the shape of the definition: `machine` is the root, `.states.KEY` is a
+  child state, so `machine.states.a.on.GO.target` is the target of the `GO`
+  handler in state `a`, and `machine.states.a.states.b.entry` is an entry action
+  of a nested state. The same style is used for errors raised while an actor
+  runs. Other errors are named where they occur.
+</Callout>
+
+## Export index
+
+| Export                                                                                                            | Kind                     | Documented in                                               |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------- |
+| `createMachine`                                                                                                   | function                 | [below](#createmachine)                                     |
+| `setup`                                                                                                           | function                 | [below](#setup)                                             |
+| `assign`                                                                                                          | function                 | [below](#assign)                                            |
+| `raise`                                                                                                           | function                 | [below](#raise)                                             |
+| `emit`                                                                                                            | function                 | [below](#emit)                                              |
+| `fromPromise`                                                                                                     | function                 | [below](#frompromise)                                       |
+| `fromCallback`                                                                                                    | function                 | [below](#fromcallback)                                      |
+| `createActor`                                                                                                     | function                 | [below](#createactor)                                       |
+| `restoreActor`                                                                                                    | function                 | [below](#restoreactor)                                      |
+| `transition`                                                                                                      | function                 | [below](#transition)                                        |
+| `initialTransition`                                                                                               | function                 | [below](#initialtransition)                                 |
+| `waitFor`                                                                                                         | function                 | [below](#waitfor)                                           |
+| `WaitForTimeoutError`                                                                                             | class                    | [below](#waitfor)                                           |
+| `UnhandledActorError`                                                                                             | class                    | [below](#unhandledactorerror)                               |
+| `persistCheckpoints`                                                                                              | function                 | [below](#persistcheckpoints)                                |
+| `event`                                                                                                           | function                 | [below](#event)                                             |
+| `payload`                                                                                                         | function                 | [below](#payload)                                           |
+| `parseGraph`                                                                                                      | function                 | [Graph protocol](/docs/reference/graph-protocol#parsegraph) |
+| `WaitForOptions`                                                                                                  | interface                | [below](#waitfor)                                           |
+| `PersistCheckpointsOptions`                                                                                       | interface                | [below](#persistcheckpoints)                                |
+| `ActorLogicOptions`                                                                                               | interface                | [below](#frompromise)                                       |
+| `EventDescriptor`                                                                                                 | class (type-only export) | [below](#event)                                             |
+| `EventFrom`                                                                                                       | type                     | [Helper types](#helper-types)                               |
+| `EventsFromMap`                                                                                                   | type                     | [Helper types](#helper-types)                               |
+| `ActorInput`, `ActorOutput`                                                                                       | types                    | [Helper types](#helper-types)                               |
+| `RegisteredMachine`, `RegisteredMachineConfig`                                                                    | types                    | [Helper types](#helper-types)                               |
+| `EventObject`, `InitEvent`, `CausalEvent`, `EventFor`, `EventType`, `EventTag`                                    | types                    | [Helper types](#helper-types)                               |
+| `ContextUpdate`, `ReadonlyContext`, `ContextAssignment`                                                           | types                    | [Helper types](#helper-types)                               |
+| `ActionArgs`, `GuardArgs`, `ActionImplementation`, `GuardImplementation`                                          | types                    | [Helper types](#helper-types)                               |
+| `AssignDescriptor`, `AssignAction`, `RaiseAction`, `EmitAction`                                                   | types                    | [Helper types](#helper-types)                               |
+| `DoneActorEvent`, `ErrorActorEvent`, `DoneStateEvent`, `AfterEvent`                                               | types                    | [Helper types](#helper-types)                               |
+| `ActorLogic`, `ActorSource`, `MachineLogic`                                                                       | types                    | [Helper types](#helper-types)                               |
+| `Machine`, `Implementations`, `ImplementationNames`, `SetupTypes`                                                 | types                    | [Helper types](#helper-types)                               |
+| `Effect`, `TransitionResult`                                                                                      | types                    | [Helper types](#helper-types)                               |
+| `MachineConfig`, `StateConfig`, `TransitionConfig`, `TransitionValue`, `ActionRef`, `StateOutput`, `InvokeConfig` | types                    | [Machine config](/docs/reference/machine-config)            |
+| `Actor`, `ActorOptions`, `ActorRuntimeOptions`, `RestoreActorOptions`, `Snapshot`, `Subscription`, `Clock`        | types                    | [Actor and snapshot](/docs/reference/actor-and-snapshot)    |
+| `GraphModel`, `GraphNode`, `GraphEdge`, `InspectionEvent`, `SnapshotLike`                                         | types                    | [Graph protocol](/docs/reference/graph-protocol)            |
+| `PersistedSnapshot`, `PersistedInvocation`, `PersistedTimer`, `RestoreOptions`, `ResumeInvocation`, `JsonValue`   | types                    | [Checkpoints](/docs/reference/checkpoints)                  |
+| `ActorFrom`, `SnapshotFrom`, `ContextFrom`, `StateValueFrom`                                                      | types                    | [Derived types](#derived-types)                             |
+| `StateMatch`, `StateObjectMatch`, `StatePaths`, `StateValueOf`, `SnapshotBase`, `ActorError`, `ActorErrorCarrier` | types                    | [Derived types](#derived-types)                             |
+| `SetupResult`, `SetupOptions`, `SetupFactory`, `SetupImplementations`, `TypeFirstSetup`, `RegisteredStateConfig`  | types                    | [Derived types](#derived-types)                             |
+| `CheckedMachine`, `StateProbe`, `StateShape`, `UnknownName`                                                       | types                    | [Derived types](#derived-types)                             |
+
+## Machines
+
+A machine is a definition: it describes states and transitions and holds no running state. [Machines and actors](/docs/concepts/machines-and-actors) explains the split.
+
+### createMachine
+
+```ts
+function createMachine<C, E, I, O, Em, S>(
+  config: MachineConfig<C, E, I, O, Em, S>,
+  implementations?: Implementations<C, E, Em>,
+): Machine<C, E, I, O, Em> // P is `string` here; `setup(...).createMachine` infers the state paths
+```
+
+Compiles a configuration into a [`Machine`](#machine). Compilation validates the whole tree and resolves every target, so a malformed definition fails here and not when an event arrives.
+
+| Parameter         | Description                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`          | The root state node plus the root-only fields `version`, `context` and `output`. Accepted fields are listed in [Machine config](/docs/reference/machine-config). |
+| `implementations` | Optional named `actions`, `guards`, `actors` and `delays` that string references in `config` resolve against. Defaults to `{}`.                                  |
+
+Returns a `Machine`. The type parameters default to `C = Record<string, never>` and `E = EventObject`; use [`setup`](#setup) to declare them.
+
+Throws `TypeError` at compile time for an unsupported field, a non-object configuration, an unknown or malformed target, a duplicate state id or invocation id, a missing `initial`, a negative delay, and every other rule in [Machine config](/docs/reference/machine-config#validation-errors). A named action, guard, actor or delay with no implementation is not detected at compile time; it throws when the runtime first needs it (see [actor errors](/docs/reference/actor-and-snapshot#errors)).
+
+The compiled graph is exposed by [`machine.getGraph()`](/docs/reference/graph-protocol).
+
+### setup
+
+```ts
+// Type-first form
+function setup<T extends SetupTypes = {}>(): TypeFirstSetup<T>
+
+// Options form
+function setup<C, E, I, O, Em, A, Actions, Guards, Delays, M>(
+  options: SetupOptions<C, E, I, O, Em, A, Actions, Guards, Delays, M>,
+): SetupResult<C, E, I, O, Em, A, Names>
+```
+
+Declares context, event, input, output and emitted-event types, and optionally registers implementations, before the states are written. Both forms return an object with `createMachine` and `extend`. `TypeFirstSetup`, `SetupOptions` and `SetupResult` are not exported; the shapes are described here.
+
+`setup<T>()` takes its types from the type argument `T`, whose allowed keys are those of [`SetupTypes`](#helper-types): `context`, `events`, `input`, `output`, `emitted`. Any other key is a compile-time error. Call the result with the options object.
+
+| Option    | Type                                               | Description                                                                                                                            |
+| --------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `types`   | `{ context?, events?, input?, output?, emitted? }` | Type-only declarations, typically written `{} as { ... }`. Not allowed in the type-first form, and not allowed together with `events`. |
+| `events`  | map of `event()` and `payload<T>()`                | Declares the event union from descriptors. Not allowed together with `types.events`.                                                   |
+| `actors`  | `Record<string, ActorSource>`                      | Named services that `invoke.src` can reference by string.                                                                              |
+| `actions` | `Record<string, ActionRef>`                        | Named actions. Registering any name narrows `entry`, `exit` and `actions` strings to the registered names.                             |
+| `guards`  | `Record<string, GuardImplementation>`              | Named guards.                                                                                                                          |
+| `delays`  | `Record<string, number or function>`               | Named delays for `after`. A function receives `{ context, event }` and returns milliseconds.                                           |
+
+Runtime errors, all `TypeError`:
+
+| Message                                                         | Cause                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `setup.events: expected a nonempty event descriptor map`        | `events` is not an object, or is empty.                                             |
+| `setup.events: use the event map or types.events, not both`     | Both were supplied.                                                                 |
+| `setup.events.NAME: expected a nonempty application event name` | The name is blank or starts with `relayweave.`.                                     |
+| `setup.events.NAME: expected event() or payload<T>()`           | A value is not a descriptor returned by [`event`](#event) or [`payload`](#payload). |
+
+`setup(...).createMachine(config)` is `createMachine` with the declared types and the registered implementations bound. It returns a `RegisteredMachine`, whose `provide` accepts only names that were registered.
+
+`setup(...).extend({ actions?, guards?, delays? })` returns a new setup with the given implementations merged over the existing ones; the original is unchanged. Any other key throws `TypeError` with the message `setup.extend.KEY: unsupported implementation field`. Actors cannot be added by `extend`.
+
+### Machine
+
+```ts
+interface Machine<C, E, I, O, Em, P extends string = string> {
+  readonly id: string
+  readonly config: MachineDefinition<C, E, I, O, Em> // MachineConfig with implementations erased
+  provide(implementations: Implementations<C, E, Em>): Machine<C, E, I, O, Em>
+  getGraph(): GraphModel
+}
+```
+
+| Member                     | Description                                                                                                                                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                       | The root `id`, or `"machine"` when the configuration has none.                                                                                                                                                  |
+| `config`                   | The configuration object passed to `createMachine`.                                                                                                                                                             |
+| `provide(implementations)` | Returns a new machine over the same configuration. Each of `actions`, `guards`, `actors` and `delays` is merged by key over the previous implementations; keys you pass win. The original machine is unchanged. |
+| `getGraph()`               | The compiled [`GraphModel`](/docs/reference/graph-protocol). The same object is returned on every call.                                                                                                         |
+
+A `Machine` returned by `provide` is a different machine from its source: snapshots from one are not accepted by [`transition`](#transition) on the other.
+
+## Actions
+
+### assign
+
+```ts
+function assign<C, E>(
+  assignment: (args: ActionArgs<C, E>) => Partial<ReadonlyContext<C>>,
+): AssignDescriptor<C, E>
+
+function assign<C, E>(
+  assignment: ContextAssignment<C, E>, // { [K in keyof C]?: value | ((args) => value) }
+): AssignDescriptor<C, E>
+```
+
+Builds an action that updates context. The function form returns a partial context; the object form maps keys to a value or a reducer for that key. Updates are shallow: the result is spread over the current context, and the new context is deep-frozen. Arrays and objects you return become immutable; return new ones instead of changing `context` in place. Class instances, `Map`, `Set` and `Date` are not frozen. The function-form patch must be a plain object, not an array, function or promise, and object-form values must not be functions; TypeScript rejects both.
+
+Throws `TypeError` with `assign: assignment must return a context object` when a function-form assignment returns anything but an object, and `assign: expected synchronous execution; …` when it returns a promise.
+
+See [Context and data](/docs/concepts/context-and-data).
+
+### raise
+
+```ts
+function raise<C, E, Raised extends EventObject>(
+  event: Raised | ((args: ActionArgs<C, E>) => Raised),
+): RaiseAction<C, E, Raised>
+```
+
+Builds an action that queues an event for the actor's own machine. The event is processed within the same macrostep, before the next external event. Throws `TypeError` with `relayweave.raise: expected object event` when the event (or the function's result) has no string `type`. See [Execution model](/docs/concepts/execution-model).
+
+### emit
+
+```ts
+function emit<C, E, Em extends EventObject>(
+  event: Em | ((args: ActionArgs<C, E>) => Em),
+): EmitAction<C, E, Em>
+```
+
+Builds an action that publishes an event to outside listeners registered with [`actor.on`](/docs/reference/actor-and-snapshot#on). Emitted events never reach the machine itself. With `effects: false` nothing is delivered. Throws `TypeError` with `relayweave.emit: expected object event` for a value without a string `type`. See [Machines and actors](/docs/concepts/machines-and-actors).
+
+## Services
+
+A service is the logic behind an `invoke`. These two factories create the logic values that `invoke.src` and `setup({ actors })` accept. [Services and effects](/docs/concepts/services-and-effects) explains lifecycle and cancellation.
+
+### fromPromise
+
+```ts
+function fromPromise<O, I = void>(
+  logic: (args: {
+    readonly input: I
+    readonly signal: AbortSignal
+  }) => PromiseLike<O> | O,
+  options?: ActorLogicOptions,
+): ActorLogic<O, I> & { readonly logicType: "promise" }
+
+interface ActorLogicOptions {
+  readonly restartSafe?: boolean
+}
+```
+
+Wraps a function as a promise service. `input` is the invocation's resolved `input`; `signal` aborts when the owning state is exited or the actor stops. The resolved value becomes the `output` of the `relayweave.done.actor.ID` event; a rejection becomes the `error` of `relayweave.error.actor.ID`. A rejection with no `onError` handler fails the actor (`status: "error"`). A result that arrives after the signal aborted is discarded. Aborting never rolls back work the function already started.
+
+`restartSafe: true` declares the service read-only and idempotent. Restoring a [checkpoint](/docs/reference/checkpoints) taken while it was pending then restarts it with its recorded input without calling `restore.restartInvocations`. The default is to require approval, because a restarted write can repeat effects that already committed.
+
+### fromCallback
+
+```ts
+function fromCallback<E extends EventObject = never, I = void>(
+  logic: (args: {
+    readonly input: I
+    readonly signal: AbortSignal
+    readonly sendBack: (event: E) => void
+    readonly sendError: (error: unknown) => void
+  }) => void | (() => void),
+  options?: ActorLogicOptions,
+): ActorLogic<void, I, E> & { readonly logicType: "callback" }
+```
+
+Wraps a function as a long-lived callback service. `sendBack(event)` delivers an event to the owning machine; `sendError(error)` routes an error like a rejected promise. The function returns nothing or a synchronous disposer that runs when the service stops. A callback service never completes on its own, so an `onDone` handler on it never fires. `options.restartSafe` works as for [`fromPromise`](#frompromise).
+
+Returning a promise, or any value that is not a function, throws `TypeError` and is routed as a service error: `…invoke.ID: callback setup must synchronously return a disposer or undefined`. Disposers must be synchronous.
+
+## Actors
+
+### createActor
+
+```ts
+function createActor<C, E, I, O, Em, P extends string = string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  ...options: undefined extends I
+    ? [options?: ActorOptions<I>]
+    : [options: ActorOptions<I>]
+): Actor<C, E, I, O, Em, P>
+```
+
+Creates an actor from a machine. The actor is created in its initial configuration but runs no effect until you call `start()`. Creation does the pure planning: it computes the initial context (calling a `context` factory with `{ input }`, then deep-freezing it) and the initial state; it does not run actions or start services. Events sent before `start()` are queued and delivered in order when it starts. `options` is required when the machine's input type `I` does not include `undefined`.
+
+Before planning, creation checks that every guard, action, actor and delay the machine refers to by name has an implementation, including those of the machines it invokes. A machine that refers to a missing name throws one `TypeError` that lists every missing name with the definition path that uses it, for example `guard "canRetry" (machine.states.a.on.GO.guard)`. Provide the implementations through `setup`, `createMachine(config, implementations)` or `machine.provide(...)`. Simulation actors created with `effects: false` do not run services or timers, so they skip the actor and delay check.
+
+Throws `TypeError` with `machine: not a compiled Relayweave machine` when `machine` was not produced by `createMachine` or `setup`. Options, methods, snapshot fields and statuses are in [Actor and snapshot](/docs/reference/actor-and-snapshot). Use `restoreActor` to resume a checkpoint.
+
+An actor that fails ends in `status: "error"`. When no subscriber has an `error` callback, the failure is reported as an [`UnhandledActorError`](#unhandledactorerror) through `options.reportError`, by default `globalThis.reportError` where it exists and `console.error` otherwise.
+
+### restoreActor
+
+```ts
+function restoreActor<C, E, I, O, Em, P extends string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  options: RestoreActorOptions<C>,
+): Actor<C, E, I, O, Em, P>
+
+type RestoreActorOptions<C> = {
+  readonly snapshot: unknown
+  readonly restore: RestoreOptions<C>
+} & ActorRuntimeOptions // clock, inspect, effects, reportError
+```
+
+Creates an actor that resumes from a [checkpoint](/docs/reference/checkpoints). It validates and decodes the checkpoint before anything starts and throws the errors listed under [restore errors](/docs/reference/checkpoints#restore-errors). Like `createActor` it starts nothing: call `start()` to resume pending services and timers. There is no `input`. A pending promise or callback service needs `restore.restartInvocations` approval unless it was declared `restartSafe`. The checkpoint parser and validator live behind this function, so an app that never imports `restoreActor` does not ship them.
+
+### UnhandledActorError
+
+```ts
+class UnhandledActorError extends Error {
+  readonly machineId: string
+  readonly path?: string // definition path of the failing action or service, when known
+  readonly cause: unknown // the thrown value, also snapshot.error
+}
+```
+
+The value `createActor` and `restoreActor` report when an actor enters `status: "error"` and no subscriber has an `error` callback. Its message names the machine and the path, for example `Actor "checkout" entered the error state at machine.states.idle.on.GO.actions: boom`. It is passed to `options.reportError`, or to `globalThis.reportError` / `console.error` when that option is omitted. Reporting is skipped when any subscriber passed an `error` callback. An actor restored from an `error` checkpoint does not report again. See [Failures](/docs/concepts/execution-model#failures).
+
+### waitFor
+
+```ts
+function waitFor<S extends Pick<Snapshot, "status" | "error">>(
+  actor: {
+    getSnapshot(): S
+    subscribe(observer: {
+      next(snapshot: S): void
+      error(error: unknown): void
+      complete(): void
+    }): Subscription
+  },
+  predicate: (snapshot: S) => boolean,
+  options?: WaitForOptions,
+): Promise<S>
+
+interface WaitForOptions {
+  readonly timeout?: number
+  readonly signal?: AbortSignal
+  readonly clock?: Clock
+}
+```
+
+Resolves with the first snapshot for which `predicate` returns true. The current snapshot is checked first, then every published snapshot. `waitFor` never starts or stops the actor.
+
+| Option    | Description                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------- |
+| `timeout` | Milliseconds to wait. Omitted means `Infinity`. Must be a non-negative number or `Infinity`.          |
+| `signal`  | Rejects with `signal.reason` when aborted. An already-aborted signal rejects immediately.             |
+| `clock`   | The `Clock` that owns the timeout. Independent of the actor's clock; defaults to the platform timers. |
+
+The promise rejects with:
+
+| Rejection                                                                       | Condition                                                                                  |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `WaitForTimeoutError`                                                           | The timeout elapsed first. Has `name`, `message` and a `timeout` property in milliseconds. |
+| `RangeError("waitFor.timeout: expected non-negative milliseconds or Infinity")` | `timeout` is negative, `NaN` or a non-infinite non-finite number.                          |
+| the snapshot's `error`                                                          | The actor reached `status: "error"` without satisfying the predicate.                      |
+| `Error("Actor terminated without satisfying predicate")`                        | The actor is done or stopped without satisfying the predicate.                             |
+| `signal.reason`                                                                 | The signal aborted.                                                                        |
+| whatever the predicate throws                                                   | The predicate threw.                                                                       |
+
+See [Testing](/docs/guides/testing).
+
+### persistCheckpoints
+
+```ts
+function persistCheckpoints<C, E, I, O, Em, P extends string>(
+  actor: Actor<C, E, I, O, Em, P>,
+  options: PersistCheckpointsOptions,
+): Subscription
+
+interface PersistCheckpointsOptions {
+  readonly save: (checkpoint: PersistedSnapshot) => void | PromiseLike<void>
+  readonly clear?: () => void | PromiseLike<void>
+  readonly onError?: (error: unknown) => void
+}
+```
+
+Keeps one stored [checkpoint](/docs/reference/checkpoints) current as the actor runs. It subscribes to the actor and writes only when the actor is quiescent: after the macrostep that produced a state and after every subscriber has run, so a subscriber that sends an event can never make a write throw. Publications that occur while a macrostep is still running coalesce into one write of the latest state. The first write happens at `start()`.
+
+| Option    | Description                                                                                                                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `save`    | Stores a checkpoint. May return a promise: saves never overlap, and newer states coalesce behind a slow one.                                                                                        |
+| `clear`   | Removes the stored checkpoint when the actor reaches `done` or `error`. Not called on `stop()`, which keeps the last saved checkpoint. A pending save never outlives it.                            |
+| `onError` | Receives checkpoint capture errors (for example non-JSON context or a clock without `now`), and `save` or `clear` throws and rejections. Omitted: the error is rethrown to the host asynchronously. |
+
+Returns a `Subscription`; `unsubscribe()` ends persistence. An in-flight save still finishes. Throws `TypeError` synchronously when the machine has no `version` (`persistCheckpoints: the machine has no version…`) and `TypeError` (`actor: expected an actor created by createActor`) for any other object. See [Persist and resume](/docs/guides/persist-and-resume).
+
+## Pure transitions
+
+`transition` and `initialTransition` compute the next snapshot without creating an actor, running an action, starting a service or scheduling a timer. They are the planner the actor uses, exposed on its own. [Execution model](/docs/concepts/execution-model) explains what a macrostep includes.
+
+### initialTransition
+
+```ts
+function initialTransition<C, E, I, O, Em, P extends string = string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  ...input: undefined extends I ? [input?: I] : [input: I]
+): TransitionResult<C, O, E, P>
+```
+
+Returns the initial snapshot and the effects planned for entering it. Calling it twice with the same input produces equal snapshots; a context factory runs on each call.
+
+### transition
+
+```ts
+function transition<C, E, I, O, Em, P extends string = string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  snapshot: Snapshot<C, unknown, O, E, P>,
+  event: E,
+): TransitionResult<C, O, E, P>
+```
+
+Returns the snapshot after processing `event`, including eventless transitions and raised events, and the effects planned along the way. A snapshot whose `status` is not `"active"` is returned unchanged with no effects. An event no state handles also returns an equal snapshot and no effects.
+
+Throws `TypeError`:
+
+| Message                                                                                          | Cause                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `snapshot: expected a snapshot produced by this machine; restore execution through restoreActor` | The snapshot did not come from this machine object. Snapshots from `initialTransition`, `transition` and the machine's own actors are accepted. A checkpoint or a hand-built object is not. |
+| `event: expected object with nonempty string type`                                               | `event` has no usable `type`.                                                                                                                                                               |
+| `PATH.guard: guard must return a synchronous boolean`                                            | A guard returned a non-boolean. `PATH` is the handler, for example `machine.states.a.on.GO`.                                                                                                |
+| `PATH.guard: missing guard implementation NAME` or `PATH: missing action implementation NAME`    | A named guard or action has no implementation. `createActor` reports every missing name up front.                                                                                           |
+
+It also throws `Error` with a message beginning `ID: nonsettling macrostep` when eventless and raised transitions run for more than 1000 internal steps.
+
+### Effect and TransitionResult
+
+```ts
+type Effect = Readonly<{ type: string; [key: string]: unknown }>
+
+type TransitionResult<C, O, E, P extends string = string> = readonly [
+  snapshot: Snapshot<C, unknown, O, E, P>,
+  effects: readonly Effect[],
+]
+```
+
+Each effect is a record to be carried out by the caller. The `type` values `transition` and `initialTransition` produce are:
+
+| `type`   | Fields                                               | Meaning                                                                                                                                                  |
+| -------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `action` | `name`, `path`, `implementation`, `context`, `event` | A function action to run. `path` is where it is declared, for example `machine.states.a.entry`. `context` is the context at that point in the macrostep. |
+| `start`  | `nodeId`, `context`, `event`                         | A state entered that owns services or timers.                                                                                                            |
+| `exit`   | `nodeId`, `event`                                    | A state was exited.                                                                                                                                      |
+| `emit`   | `event`                                              | An emitted event to publish.                                                                                                                             |
+
+`assign` is applied to the returned snapshot and does not appear as an effect. Other effect records (`entry`, `transition`, `guard`, `raise`, `no-transition`, `transition-conflict`, `forbidden`) exist for [inspection](/docs/reference/graph-protocol#inspectionevent); the pure functions do not return them. Treat `Effect` as open: new `type` values can appear, and fields other than `type` are only typed as `unknown`.
+
+## Events
+
+### event
+
+```ts
+function event(): EventDescriptor<Record<never, never>>
+```
+
+Declares an event with no payload in a [`setup`](#setup) event map: `{ SUBMIT: event() }`. Returns a shared, frozen descriptor; the call has no other effect.
+
+### payload
+
+```ts
+function payload<P extends object>(): EventDescriptor<P>
+```
+
+Declares an event with the payload type `P`: `{ EDIT: payload<{ title: string }>() }`. The runtime returns the same shared descriptor as `event()`; `P` exists only for the type checker, and no validation happens at runtime. Validate payloads at your boundary. TypeScript rejects `P` types that are arrays, functions, constructors, `any`, `never`, or that contain a `type` key.
+
+`EventDescriptor<P>` is exported as a type only. You never construct one yourself.
+
+## Derived types
+
+```ts
+type ActorFrom<T> // actor type of a machine (or an actor, unchanged)
+type SnapshotFrom<T> // snapshot union of a machine or actor, discriminated by status
+type ContextFrom<T> // declared context type
+type StateValueFrom<T> // type of snapshot.value, derived from the state tree
+```
+
+Name a machine's actor or snapshot with these instead of spelling out generics. `Snapshot<typeof machine>` compiles but means something else: the first type argument of `Snapshot` is the context. `SnapshotFrom` keeps typed state paths and the state value, and narrows `output` when you check `status === "done"`.
+
+`StateMatch<P>` and `StateObjectMatch<P>` are the argument types of `snapshot.matches()`; `StatePaths` and `StateValueOf` compute paths and values from a state tree. `ActorError<T>` and `ActorErrorCarrier<T>` carry a service's typed `error` into `onError` events.
+
+`SetupResult`, `SetupOptions`, `SetupFactory`, `SetupImplementations`, `TypeFirstSetup` and `RegisteredStateConfig` are the types `setup` returns and accepts; they are exported so editor hovers and error messages point at named types. `CheckedMachine`, `StateProbe`, `StateShape` and `UnknownName` appear in type errors: `provide({ guards: { canPays } })` reports `UnknownName<"guard", "canPays", "canPay">`, whose `error` reads `Unknown guard 'canPays'` and whose `registered` lists the valid names. [Typing machines](/docs/guides/typing-machines#read-type-errors) shows these errors with fixes.
+
+## Helper types
+
+```ts
+type EventFrom<T> // event union of a Machine or an Actor
+type EventsFromMap<M> // event union described by a setup event map
+type EventObject = { readonly type: string }
+type EventType<E extends EventObject> = E["type"]
+type EventFor<E extends EventObject, T extends E["type"]> // member of E with type T
+interface EventTag<T extends string> {
+  readonly type: T
+}
+```
+
+`EventFrom<typeof machine>` and `EventFrom<typeof actor>` give the event union. `EventsFromMap<M>` turns `{ A: event(), B: payload<{ n: number }>() }` into `EventTag<"A">` or `EventTag<"B"> & { n: number }`, which is how editors show a declared event: the tag carries `type`, the rest is the payload.
+
+```ts
+interface InitEvent {
+  readonly type: "relayweave.init"
+  readonly input: unknown
+}
+type CausalEvent<E extends EventObject> =
+  | E
+  | InitEvent
+  | DoneActorEvent<unknown>
+  | ErrorActorEvent
+  | DoneStateEvent<unknown>
+  | AfterEvent
+```
+
+`CausalEvent<E>` is the event type that entry actions, exit actions, `always` guards and similar handlers receive: the application events plus the runtime events below. Runtime events use the reserved `relayweave.` prefix; application events cannot.
+
+```ts
+interface DoneActorEvent<O> extends EventObject {
+  readonly type: `relayweave.done.actor.${string}`
+  readonly output: O
+  readonly actorId: string
+}
+interface ErrorActorEvent extends EventObject {
+  readonly type: `relayweave.error.actor.${string}`
+  readonly error: unknown
+  readonly actorId: string
+}
+interface DoneStateEvent<O> extends EventObject {
+  readonly type: `relayweave.done.state.${string}`
+  readonly output?: O
+}
+interface AfterEvent extends EventObject {
+  readonly type: `relayweave.after.${string}`
+}
+```
+
+`actorId` is the invocation id. The `${string}` part of `done.state` is the id of the completed state.
+
+```ts
+// Plain data (objects, arrays, tuples) is deeply readonly; values with behavior
+// (class instances, functions, Date, Map) are left as they are.
+type ReadonlyContext<C> = DeepReadonly<C>
+type ContextUpdate<C> = Partial<ReadonlyContext<C>> | ReadonlyContext<C>
+// Object-form assign: per-key values or reducers, never bare functions.
+type ContextAssignment<C, E extends EventObject> = {
+  readonly [K in keyof C]?:
+    | Exclude<ReadonlyContext<C[K]>, Callable>
+    | ((args: ActionArgs<C, E>) => ReadonlyContext<C[K]>)
+}
+
+type ActionArgs<C, E extends EventObject> = {
+  readonly context: ReadonlyContext<C>
+  readonly event: E
+}
+type GuardArgs<C, E extends EventObject> = ActionArgs<C, E>
+
+type ActionImplementation<C, E extends EventObject> = (
+  args: ActionArgs<C, E>,
+) => void
+type GuardImplementation<C, E extends EventObject> = (
+  args: GuardArgs<C, E>,
+) => boolean
+```
+
+Actions and guards must be synchronous; an action that returns a promise throws `TypeError` with `actions.NAME: expected synchronous execution; put asynchronous work in an invoked fromPromise/fromCallback service`. A guard must return a boolean.
+
+```ts
+interface AssignDescriptor<C, E extends EventObject> {
+  readonly type: "relayweave.assign"
+  readonly assignment:
+    ((args: ActionArgs<C, E>) => ContextUpdate<C>) | ContextAssignment<C, E>
+}
+type AssignAction<C, E extends EventObject> = AssignDescriptor<C, E>
+
+interface RaiseAction<C, E extends EventObject, Raised extends EventObject> {
+  readonly type: "relayweave.raise"
+  readonly event: Raised | ((args: ActionArgs<C, E>) => Raised)
+}
+interface EmitAction<C, E extends EventObject, Em extends EventObject> {
+  readonly type: "relayweave.emit"
+  readonly event: Em | ((args: ActionArgs<C, E>) => Em)
+}
+```
+
+These are the values returned by [`assign`](#assign), [`raise`](#raise) and [`emit`](#emit). `AssignAction` is an alias for `AssignDescriptor`.
+
+```ts
+type ActorLogic<O, I, Em extends EventObject = never> =
+  | { readonly logicType: "promise"; readonly run: (...) => O | PromiseLike<O> }
+  | { readonly logicType: "callback"; readonly run: (...) => void | (() => void) }
+
+interface MachineLogic {
+  readonly id: string
+  readonly config: unknown
+  getGraph(): GraphModel
+}
+
+type ActorSource<Em extends EventObject = EventObject> =
+  | ActorLogic<unknown, never, Em>
+  | MachineLogic
+
+type ActorInput<T> // input type of a service or child machine
+type ActorOutput<T> // output type; void for callback services
+```
+
+`run` receives `(input, signal, sendBack, sendError?)`. The `callback` member is available only when `O` is `void`. `ActorSource` is what `invoke.src` and `setup({ actors })` accept: a promise service, a callback service, or a child machine. `ActorInput` and `ActorOutput` extract the input and output types of an `ActorSource`.
+
+```ts
+interface Implementations<C, E extends EventObject, Em extends EventObject> {
+  readonly actions?: Readonly<Record<string, ActionImplementation or helper action>>
+  readonly guards?: Readonly<Record<string, GuardImplementation>>
+  readonly actors?: Readonly<Record<string, ActorSource>>
+  readonly delays?: Readonly<
+    Record<string, number | ((args: ActionArgs<C, CausalEvent<E>>) => number)>
+  >
+}
+
+interface ImplementationNames<
+  Actions extends string = string,
+  Guards extends string = string,
+  Delays extends string = string,
+> {
+  readonly actions: Actions
+  readonly guards: Guards
+  readonly delays: Delays
+}
+
+interface SetupTypes<C, E, I, O, Em> {
+  context: C
+  events: E
+  input: I
+  output: O
+  emitted: Em
+}
+```
+
+`Implementations` is the second argument of `createMachine` and the argument of `machine.provide`. `ImplementationNames` carries the registered names that narrow string references. `SetupTypes` constrains the type argument of the type-first [`setup`](#setup).
+
+```ts
+type RegisteredMachine<C, E, I, O, Em, A, Names> // Machine whose provide() accepts only registered names
+type RegisteredMachineConfig<C, E, I, O, Em, A, S, Names> // MachineConfig narrowed to registered names
+```
+
+`RegisteredMachine` and `RegisteredMachineConfig` are the machine and configuration types produced by `setup(...).createMachine`. You rarely write them by hand; they appear in inferred types and error messages.

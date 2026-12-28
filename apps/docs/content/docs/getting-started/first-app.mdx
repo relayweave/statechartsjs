@@ -1,0 +1,282 @@
+---
+title: Build a React app
+description: Save a note from a React component with a statechart that owns the request, then test it without a network.
+---
+
+import { noteMachine } from "@snippets/getting-started/first-app/src/note.machine"
+
+You'll build a note editor that saves to an API. The machine decides whether
+saving is allowed, runs the request, handles failure and retry, and cancels the
+request when the user backs out. The component only renders what the machine
+says. You need the [quickstart](/docs/getting-started/quickstart) behind you and
+Node 22 or newer. Every file below is complete: the project you end up with
+runs in the browser and passes its tests.
+
+<Steps>
+
+<Step>
+
+### Set up the project
+
+Create a project and install the React packages, plus [Vite](https://vite.dev)
+to run the app, [Vitest](https://vitest.dev), jsdom and React Testing Library
+for the tests.
+
+```sh
+mkdir note-app && cd note-app
+npm init -y
+npm pkg set type=module
+```
+
+```npm
+npm install @relayweave/statecharts @relayweave/statecharts-react react react-dom
+npm install --save-dev vite vitest jsdom typescript @types/node @types/react @types/react-dom @testing-library/react @testing-library/dom
+```
+
+{/* UNRELEASED: remove this paragraph when the packages are published to npm. */}
+
+The packages are not on npm yet: see the callout on
+[Installation](/docs/getting-started/installation) for how to install the
+tarballs.
+
+{/* END UNRELEASED */}
+
+Add the TypeScript settings. `"jsx": "react-jsx"` lets `.tsx` files compile
+without importing React. `"allowImportingTsExtensions"` lets `vite.config.ts`
+import a TypeScript file by its full name, which Vite's config loader expects.
+The other options are the ones from
+[Installation](/docs/getting-started/installation#check-your-typescript-settings).
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
+}
+```
+
+and the page Vite serves:
+
+```html title="index.html"
+<!doctype html>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+```
+
+</Step>
+
+<Step>
+
+### Define the machine and its save service
+
+The machine has four states: `editing`, `saving`, `failed` and `saved`. The
+request is a **service**: an invoked promise that the machine starts when it
+enters `saving` and owns until it leaves.
+
+<include cwd lang="ts" meta='title="src/note.machine.ts"'>
+  snippets/getting-started/first-app/src/note.machine.ts
+</include>
+
+<MachineDiagram machine={noteMachine} />
+
+Read the machine from the top:
+
+- `fromPromise` wraps an async function. It receives the `input` the machine
+  maps from its context and an `AbortSignal`. Pass the signal to `fetch` so the
+  request can be abandoned.
+- `actors: { save: saveNote }` registers the service under the name `"save"`.
+  The state invokes it with `src: "save"`.
+- `input` copies the title out of context when the state is entered. The service
+  never reads live context.
+- `onDone` runs when the promise resolves. `event.output` is the typed `Note`.
+  `onError` runs when it rejects or throws. `event.error` is whatever was thrown.
+- `CANCEL` leaves `saving`. Leaving the state aborts the signal, and a result
+  that arrives afterwards is ignored.
+- `RETRY` re-enters `saving`, which starts the service again with the title that
+  is still in context.
+
+<Callout type="warn">
+  Aborting the signal stops your side of the request. It does not undo a write
+  the server already accepted. A saved note can exist even after the user
+  cancels, so make the endpoint safe to call twice.
+</Callout>
+
+</Step>
+
+<Step>
+
+### Drive it from a component
+
+`useMachine` creates an actor owned by the component. The actor starts after the
+component mounts and stops when it unmounts; stopping aborts a request that is
+still in flight. It returns the current snapshot, a
+`send` function and the actor.
+
+<include cwd lang="tsx" meta='title="src/NoteEditor.tsx"'>
+  snippets/getting-started/first-app/src/NoteEditor.tsx
+</include>
+
+The component keeps no `isSaving` or `hasError` flags:
+
+- Buttons use `snapshot.can(event)`. **Save** is disabled until the title has
+  text, because the guard rejects `SAVE`. It is disabled again while saving,
+  because `saving` has no `SAVE` handler. **Cancel** is enabled only while
+  saving.
+- The title field is disabled while saving. Typing is also ignored by the
+  machine in that state, so the screen and the machine agree.
+- The status line comes from `snapshot.matches(...)` and `snapshot.context`.
+
+Render it like any component. It needs no provider.
+
+<include cwd lang="tsx" meta='title="src/main.tsx"'>
+  snippets/getting-started/first-app/src/main.tsx
+</include>
+
+</Step>
+
+<Step>
+
+### Run it against a stand-in API
+
+The machine posts to `/api/notes`, which your project does not have yet. Add a
+stand-in that Vite serves while you develop. Its first request fails with a 503
+and every later one succeeds, so you can watch both paths.
+
+<include cwd lang="ts" meta='title="src/notes-api.ts"'>
+  snippets/getting-started/first-app/src/notes-api.ts
+</include>
+
+<include cwd lang="ts" meta='title="vite.config.ts"'>
+  snippets/getting-started/first-app/vite.config.ts
+</include>
+
+Start the dev server and open the URL it prints:
+
+```sh
+npx vite
+```
+
+Type a title and press **Save**. The status line shows `Saving…` for under a
+second, then `Save failed with 503` with a **Retry** button: the machine is in
+`failed` and kept your title. Press **Retry** and the line becomes
+`Saved as note-2`. To see cancellation, edit the title and press **Save**, then
+**Cancel** before the response arrives; the form returns to `editing` and the
+late response is ignored.
+
+</Step>
+
+<Step>
+
+### Test the machine with a controlled service
+
+A machine definition accepts replacement services. `machine.provide` returns a
+new machine with the same states and your implementation of `save`. Here the
+replacement never calls the network. It records each call and lets the test
+decide when the request resolves or fails.
+
+<include cwd lang="ts" meta='title="src/note.machine.test.ts"'>
+  snippets/getting-started/first-app/src/note.machine.test.ts
+</include>
+
+The test needs no timers or sleeps. `waitFor` resolves on the first snapshot
+that satisfies the predicate, and `calls` shows exactly what the service
+received. `provide` can only replace services the machine registered in `setup`;
+a misspelled name is a type error.
+
+```sh
+npx vitest run
+```
+
+</Step>
+
+<Step>
+
+### Test the component
+
+`NoteEditor` accepts the machine as a prop and defaults to the real one, so the
+same replacement works in a component test. The comment on the first line runs
+this file in jsdom, a DOM implementation for Node. React Testing Library's `act`
+flushes the state update after you settle the request.
+
+<include cwd lang="tsx" meta='title="src/NoteEditor.test.tsx"'>
+  snippets/getting-started/first-app/src/NoteEditor.test.tsx
+</include>
+
+The second test clicks **Save**, rejects the first request, sees the error,
+clicks **Retry**, and resolves the second request. Nothing in it waits on real
+time. The third unmounts the component and checks that the request's signal was
+aborted. Run `npx vitest run` again to run both files.
+
+</Step>
+
+<Step>
+
+### See every path
+
+Install the CLI, then run the explorer from your project root:
+
+```npm
+npm install --save-dev @relayweave/statecharts-cli
+```
+
+```sh
+npx statecharts visualize
+```
+
+It finds machines exported from `*.machine.ts` files under `./src`, which is why
+the machine file is called `note.machine.ts`. It serves a read-only view on
+`127.0.0.1` and draws the `note` machine: each state and transition, the guard
+that `SAVE` depends on, and the transitions that can interrupt a save. The
+editor can always start another note, so `saved` is not a final state, and the
+explorer reports that no route reaches an ending. For a machine that does
+finish, [open the review machine](/explorer?machine=review). Paths are read from
+the machine's structure; guards are not evaluated, so a path shown there is not
+proof that it can run. The explorer does not send events to a running app.
+
+</Step>
+
+</Steps>
+
+## What you built
+
+- A machine where saving, failing, retrying and cancelling are states, not flags.
+- A component that renders `snapshot` and asks `snapshot.can` before offering an
+  action.
+- Tests that run the real machine against a controlled service and the real
+  component against the same replacement.
+
+## Next
+
+<Cards>
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="How invoked work starts, ends and is cancelled."
+  />
+  <Card
+    title="Call APIs"
+    href="/docs/guides/calling-apis"
+    description="Retries, error handling and abort signals in practice."
+  />
+  <Card
+    title="Use the React hooks"
+    href="/docs/guides/react"
+    description="useActorRef, useSelector, StrictMode and restoring a checkpoint."
+  />
+  <Card
+    title="Test machines"
+    href="/docs/guides/testing"
+    description="Pure transitions, injected clocks and controlled services."
+  />
+</Cards>

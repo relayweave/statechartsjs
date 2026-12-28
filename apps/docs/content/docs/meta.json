@@ -1,0 +1,14 @@
+{
+  "pages": [
+    "index",
+    "---Get started---",
+    "getting-started",
+    "---Understand the model---",
+    "concepts",
+    "---Build with it---",
+    "guides",
+    "examples",
+    "---Look it up---",
+    "reference"
+  ]
+}

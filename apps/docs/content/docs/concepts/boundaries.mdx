@@ -1,0 +1,159 @@
+---
+title: Boundaries
+description: What the runtime deliberately leaves out, and what your application must own to use it safely.
+---
+
+The runtime is a pure-TypeScript statechart interpreter. It gives you
+deterministic transitions, scoped services and timers, checkpoints and
+tooling. It does not give you a durable workflow engine, a validator for your
+data, a sandbox or a retry policy. This page lists those boundaries so you can
+decide what to build around it.
+
+## Not supported, on purpose
+
+These are outside the design. The runtime doesn't approximate them.
+
+| Not supported                                                                          | What to do instead                                                                    |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Interpreting SCXML or other XML                                                        | Define machines in TypeScript                                                         |
+| Durable, distributed or exactly-once orchestration                                     | Use a workflow system, and use a machine for the local state of one client or process |
+| Serialized continuations or a serialized provider cache                                | Checkpoint the machine; keep caches such as a QueryClient in your application         |
+| Unrestricted dynamic spawning of actors                                                | Invoke services and child machines from states, declared in the definition            |
+| Standalone promise and callback actor references, and callback `receive` or forwarding | Invoke the service from a state and communicate with events                           |
+| Partial wildcard events such as `user.*`, and `onDone` on the root                     | Use exact events or the full `*` wildcard                                             |
+| Executable JSON import, graph-to-machine round trips, trace transport                  | Import graphs for viewing; keep machines in source                                    |
+| Hosted collaboration, graphical source editing, MCP, browser extensions                | Not provided                                                                          |
+| Framework bindings other than React and TanStack Query                                 | Use the core package directly                                                         |
+
+### Rejected rather than approximated
+
+A definition the runtime can't honour fails when the machine is created, with
+the path to the problem. An unknown field, an unknown target, a partial
+wildcard and a root `onDone` each throw naming the path, so you find out
+before the machine runs. Events are objects with a string `type`; a bare
+string throws.
+
+## What you must own
+
+### Validate data at the edge
+
+Types describe events and context at compile time. They are erased at runtime.
+The runtime checks that an event is an object with a `type`, and nothing more:
+a payload that doesn't match its declared type is delivered as it is. The same
+holds for stored checkpoints and imported graphs, which are separately
+validated, but never for your own domain rules.
+
+<include cwd lang="ts" meta='title="form.ts"'>
+  snippets/concepts/boundaries.ts#boundary
+</include>
+
+Parse anything from a form, a socket, a URL, a message or storage into a typed
+event before you call `send`. Checkpoint decoders are the same idea for
+resumed context; see [Persistence](/docs/concepts/persistence).
+
+### Keep guards and reducers pure
+
+Guards, `assign` reducers and context factories must be synchronous and have no
+side effects. The runtime may evaluate a guard whenever it needs to know
+whether an event would be handled. `snapshot.can(event)` runs your guard, as
+does a real send. A guard that counts, logs or mutates behaves differently
+depending on who asks.
+
+The `effects: false` option for simulation skips actions, services and timers,
+but it still runs guards and assignments. It limits what a simulation does; it
+does not make impure code safe.
+
+### Update context immutably
+
+A snapshot's context is typed deeply readonly and, for plain objects and arrays,
+frozen at runtime. TypeScript rejects `context.items.push(...)`, and if you
+bypass the type the push throws a `TypeError`.
+
+<include cwd lang="ts" meta='title="cart.ts"'>
+  snippets/concepts/boundaries.ts#immutability
+</include>
+
+The first machine's action does not compile, and if the type is bypassed it
+throws, which fails the actor and leaves earlier snapshots untouched. The second
+machine returns a new array from `assign`, which leaves earlier snapshots
+unchanged. Static JSON-like context is copied for each actor. Class instances,
+`Map`, `Set` and `Date` in context are not frozen or cloned for you.
+
+### Own retries and invalidation
+
+A rejected service is reported once, to `onError`. The runtime doesn't retry it,
+back off or schedule a second attempt. Model a retry as states, events and a
+timer, so it is visible and testable. The same applies to caches: when you use
+the Query adapter, your application owns the `QueryClient`, its retry policy and
+its invalidation.
+
+### Reconcile the outside world
+
+Cancellation never rolls a server write back, and a checkpoint can't tell you
+whether a request that was in flight reached the server. Persist an operation
+ID, make the backend idempotent or reconcile before you approve a restart. A
+checkpoint is not a lock, so make sure only one tab or process owns an
+operation. See [Services and effects](/docs/concepts/services-and-effects) and
+[Persistence](/docs/concepts/persistence).
+
+### Treat stored data as sensitive and untrusted
+
+Checkpoints hold your context and service inputs in plain JSON. Authenticate
+and encrypt them as you would any other stored state, keep credentials out, and
+decode them before use. Large or deeply nested imported data may need size
+limits that you apply.
+
+## Trust boundaries in the tooling
+
+- **Check, machine and scenario files are code.** `statecharts check` and
+  `statecharts visualize` import your TypeScript files and run their top-level
+  code with your permissions. Only run files you trust. Loading is not a sandbox.
+- **Verification replaces services but runs your logic.** Guards, reducers and
+  requirement functions in a check run for real. See
+  [Verification](/docs/concepts/verification).
+- **The explorer is a local, read-only viewer.** It binds to `127.0.0.1`, doesn't
+  accept file paths from the page and offers no way to inject events. This limits
+  network exposure. It is not an authorization boundary against other processes
+  on the same machine.
+- **JSON artifacts are inert.** A graph or a verification report is data. Parsing
+  one never loads a definition or runs a trace, and a report can still contain the
+  test data and service inputs you used, so treat it as potentially sensitive.
+- **Inspection is a local callback.** The runtime has no network endpoint for
+  control or tracing. Redaction and retention of records are yours. See
+  [Inspection](/docs/concepts/inspection).
+
+## What this means for you
+
+- Validate at every edge where data enters a machine, then trust the types inside.
+- Keep guards and reducers pure, and treat `snapshot.can()` as a call to your
+  guard.
+- Replace context with `assign`; never mutate it.
+- Write retries, timeouts and cleanup as states.
+- Decide who owns each external effect, and how you will tell whether it
+  happened.
+- Run only check and machine files you would run as scripts.
+
+## Related
+
+<Cards>
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="What the runtime guarantees inside a macrostep."
+  />
+  <Card
+    title="Context and data"
+    href="/docs/concepts/context-and-data"
+    description="Context, input, output and the runtime validation boundary."
+  />
+  <Card
+    title="Call an API"
+    href="/docs/guides/calling-apis"
+    description="Services, errors and retries done the explicit way."
+  />
+  <Card
+    title="Persist and resume"
+    href="/docs/guides/persist-and-resume"
+    description="Checkpoint storage, decoders and restart approval."
+  />
+</Cards>

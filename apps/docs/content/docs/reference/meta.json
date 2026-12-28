@@ -1,0 +1,18 @@
+{
+  "title": "Reference",
+  "pages": [
+    "---@relayweave/statecharts---",
+    "core",
+    "machine-config",
+    "actor-and-snapshot",
+    "verification",
+    "graph-protocol",
+    "checkpoints",
+    "---Bindings and tools---",
+    "react",
+    "query",
+    "explorer",
+    "inspector",
+    "cli"
+  ]
+}

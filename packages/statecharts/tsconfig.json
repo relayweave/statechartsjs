@@ -1,0 +1,5 @@
+{
+  "extends": "@relayweave/typescript-config/base.json",
+  "compilerOptions": { "target": "ES2022", "lib": ["ES2024", "DOM"] },
+  "include": ["src", "test"]
+}

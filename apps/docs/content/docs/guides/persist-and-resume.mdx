@@ -1,0 +1,214 @@
+---
+title: Persist and resume an actor
+description: Keep a checkpoint current as the actor runs and restore it into a new actor, with explicit approval for pending service restarts.
+---
+
+Use this guide when an actor's progress must survive a reload or a restart, for
+example a draft with a pending save. You will give the machine a `version`,
+keep a checkpoint current with `persistCheckpoints`, restore them with validated context, and
+decide per service whether it may restart. For what a checkpoint contains and
+why restoring is guarded, read [Persistence](/docs/concepts/persistence).
+
+This is local execution recovery. It is not a durable workflow engine and does
+not make a server write happen exactly once.
+
+<Steps>
+
+<Step>
+
+### Version the machine and keep data JSON-safe
+
+A checkpoint is only valid for the machine that wrote it. Set `version` on the
+root of every machine you persist, and bump it whenever you change guards,
+actions, service behavior or the shape of context or service input. The runtime
+compares the machine id, the version and the compiled structure; it cannot see
+inside your function bodies.
+
+Context and service input must be plain JSON: no functions, `undefined`
+properties, `NaN`, `BigInt`, class instances or cycles.
+
+<include cwd lang="ts" meta='title="draft.ts"'>
+  snippets/guides/persist-and-resume.ts#machine
+</include>
+
+</Step>
+
+<Step>
+
+### Keep the stored checkpoint current
+
+`persistCheckpoints(actor, { save, clear, onError })` stores a checkpoint of
+the actor as it runs. It writes after each published snapshot, so an event
+that changes nothing writes nothing. It writes only when the actor is between events, so a
+subscriber that sends an event can't make a write throw, and it coalesces the
+writes of one burst into the latest state. It returns a subscription.
+
+<include cwd lang="ts" meta='title="checkpoint.ts"'>
+  snippets/guides/persist-and-resume.ts#store
+</include>
+
+- `save` receives detached, JSON-safe data. It may return a promise; saves never
+  overlap.
+- Stopping an actor keeps the stored checkpoint, so you can resume it. `clear`
+  runs only when the actor is `"done"` or `"error"`, because a finished actor
+  has nothing to resume.
+- `persistCheckpoints` throws right away if the machine has no `version`, so
+  the mistake shows when you wire it up, not on the first save.
+- `onError` receives every later failure: a storage quota error, a context that
+  is not JSON-safe or a custom clock without `now()`. The actor keeps running.
+  Without `onError`, the error is rethrown to the host asynchronously.
+- Call `unsubscribe()` on the returned subscription to stop persisting.
+
+</Step>
+
+<Step>
+
+### Validate the context when you restore
+
+`restoreActor(machine, { snapshot, restore })` takes the parsed JSON as
+`unknown` and a `context` decoder. The decoder runs before anything starts. It
+must be pure and synchronous and must throw when the data is wrong. There is no
+`input`: the context is restored, not rebuilt.
+
+<include cwd lang="ts" meta='title="decode.ts"'>
+  snippets/guides/persist-and-resume.ts#decoders
+</include>
+
+JSON parsing is not validation. TypeScript types cannot vouch for data read
+from storage, so check every field, and check relationships between fields
+where your domain has them.
+
+</Step>
+
+<Step>
+
+### Decide which pending services may restart
+
+A checkpoint taken while a promise or callback service is running records that
+the work was pending. It cannot say whether the remote side committed. Restoring
+therefore throws unless `restore.restartInvocations` returns `true` for every
+such service. The callback receives the service's `path`, `id`, `src`,
+`logicType`, its captured `input`, and the decoded root context.
+
+<include cwd lang="ts" meta='title="resume.ts"'>
+  snippets/guides/persist-and-resume.ts#resume
+</include>
+
+Approve only work you can safely run again. For a write, reconcile the saved
+operation id with the server first, in your own async code before calling
+`restoreActor`, or rely on a real idempotency key on the backend. The policy
+itself is synchronous. Validate `invocation.input` yourself: the context decoder
+does not see it.
+
+A service that only reads does not need approval. Declare it with
+`fromPromise(run, { restartSafe: true })` or
+`fromCallback(run, { restartSafe: true })` and restoring restarts it without
+consulting the policy, as in the
+[persistence concept](/docs/concepts/persistence#read-only-services-restart-without-approval).
+
+When the policy returns `false`, or you pass no policy, `restoreActor` throws
+before any service starts. The message names the service and says how to
+approve it or mark it `restartSafe`. Child machines resume rather than restart;
+provide `restore.childContext` to decode each child's context, or restoration is
+rejected.
+
+</Step>
+
+<Step>
+
+### Start the restored actor yourself
+
+Construction validates and decodes but starts nothing. Call `start()` when you
+are ready. Entry actions, assignments and emitted events are not replayed; the
+actor continues from the saved state. If nothing was stored, or restoration
+throws, show an error or ask the user to discard the draft. Do not silently
+create a fresh actor: that hides lost work.
+
+</Step>
+
+</Steps>
+
+## Use it in React
+
+`useActorRef(machine, options)` reads its options once, when the component
+creates its actor, so the restore options can be a function that runs once. Three
+problems come with persisting in a component, and each has a fix in the recipe
+below.
+
+<include cwd lang="tsx" meta='title="DraftEditor.tsx"'>
+  snippets/guides/persist-and-resume-react.tsx#editor
+</include>
+
+- **Parse once.** Reading storage and calling `JSON.parse` in the render body
+  repeats on every render. The function passed to `useActorRef` runs once per
+  actor. Start `persistCheckpoints` in an effect and unsubscribe in its cleanup.
+- **A bad checkpoint.** The decoder, or a checkpoint that does not match the
+  machine, throws while the actor is created, which is during render. Catch it with
+  an error boundary, as below. Do not fall back to a fresh actor on your own:
+  that hides lost work.
+- **Server rendering.** The server cannot read the browser's storage, so it would
+  render a fresh draft while the client's first render shows the restored one, and
+  React reports a hydration mismatch. Render the restored actor only after
+  hydration.
+
+<include cwd lang="tsx" meta='title="use-hydrated.tsx"'>
+  snippets/guides/persist-and-resume-react.tsx#hydrated
+</include>
+
+<include cwd lang="tsx" meta='title="DraftScreen.tsx"'>
+  snippets/guides/persist-and-resume-react.tsx#screen
+</include>
+
+`useHydrated` is `false` on the server and during hydration, then `true`, so the
+server and the first client render both show the loading text, and the editor
+mounts afterwards. The boundary's button removes the stored checkpoint and bumps
+the `key`, which mounts a new editor with a new actor. A single-page app that
+never renders on the server can skip `useHydrated`.
+
+## Timers
+
+Pending `after` timers are saved with their remaining time. Restoring resumes
+them with that remainder and does not charge the time the app was closed: a
+10-second timer with 4 seconds elapsed fires 6 seconds after restore, however
+long the actor was offline. A custom `Clock` must implement `now()` with finite,
+non-decreasing milliseconds, or checkpointing throws.
+
+## Choose where to store it
+
+- Prefer `sessionStorage` for a pending operation that belongs to one tab.
+  A shared `localStorage` key lets another tab adopt the work.
+- Neither storage is a lock. Two tabs can restore the same checkpoint and both
+  restart the service. Use server-side idempotency for anything that matters.
+- Checkpoints contain context and service input. Do not store credentials in
+  them, and apply your own encryption, size limits and retention.
+
+## Troubleshooting
+
+| Symptom                                   | Cause                                                                                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Throws `explicit restart approval`        | A service was pending and the policy returned `false` or was missing. Approve it, or mark read-only logic `restartSafe`. |
+| Throws from your `context` decoder        | The stored context fails your validation. Nothing started.                                                               |
+| Throws about machine id, version or shape | The machine changed. Migrate the stored data yourself, then bump `version`.                                              |
+| `persistCheckpoints` throws `no version`  | Give the machine a `version` before persisting it.                                                                       |
+| `onError` receives a checkpoint error     | Context is not JSON-safe, or a clock has no `now()`.                                                                     |
+| A restored actor shows the old status     | A `done`, `stopped` or `error` checkpoint restores as that status; not revived.                                          |
+
+## Next
+
+<Cards>
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="What a checkpoint contains and why restores are guarded."
+  />
+  <Card
+    title="Checkpoint reference"
+    href="/docs/reference/checkpoints"
+    description="The persisted format and restore options."
+  />
+  <Card
+    title="React integration"
+    href="/docs/guides/react"
+    description="Restore a checkpoint into a hook-driven actor."
+  />
+</Cards>

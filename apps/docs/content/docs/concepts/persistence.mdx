@@ -1,0 +1,279 @@
+---
+title: Persistence
+description: What a checkpoint captures, what restoring one does and doesn't do, and why pending work needs your consent.
+---
+
+A **checkpoint** is a JSON record of a running actor's execution state: which
+states are active, the context, history, pending timers and pending services.
+You store it, and later create a new actor from it that continues from the same
+place. It is local execution recovery, not a durable workflow engine: it never
+records what a service did in the outside world.
+
+This page explains what a checkpoint contains and the rules restoring follows.
+To store and restore one in your app, follow
+[Persist and resume](/docs/guides/persist-and-resume).
+
+## A checkpoint is not a snapshot
+
+An [actor](/docs/concepts/machines-and-actors) has two views of itself:
+
+|           | `getSnapshot()`                          | `getPersistedSnapshot()`                          |
+| --------- | ---------------------------------------- | ------------------------------------------------- |
+| For       | Rendering and reading state              | Resuming execution                                |
+| Contains  | Value, context, status, `matches`, `can` | Active states, context, history, timers, services |
+| Format    | A readonly object with methods           | Versioned, detached, JSON-safe data               |
+| Resumable | No                                       | Yes                                               |
+
+The [graph](/docs/concepts/inspection) JSON and inspection records describe a
+machine and its history. They cannot resume anything.
+
+We'll use an upload machine that invokes a promise service and has a 10 second
+`after` timer.
+
+<include cwd lang="ts" meta='title="upload.ts"'>
+  snippets/concepts/persistence.ts#machine
+</include>
+
+## Taking a checkpoint
+
+<include cwd lang="ts" meta='title="checkpoint.ts"'>
+  snippets/concepts/persistence.ts#checkpoint
+</include>
+
+For the actor above, right after `START`, the checkpoint looks like this.
+The `definition` string is shortened here:
+
+```json
+{
+  "version": 1,
+  "machine": { "id": "upload", "version": "1", "definition": "{\"nodes\":[…" },
+  "state": {
+    "context": { "file": "report.pdf", "receipt": null },
+    "active": ["upload", "upload.uploading"],
+    "history": {},
+    "completed": [],
+    "status": "active"
+  },
+  "invocations": [
+    {
+      "id": "upload",
+      "ownerId": "upload.uploading",
+      "src": "upload",
+      "logicType": "promise",
+      "input": { "file": "report.pdf" }
+    }
+  ],
+  "timers": [
+    {
+      "id": "relayweave.after.[\"upload.uploading\",\"giveUp\"]",
+      "ownerId": "upload.uploading",
+      "remaining": 10000
+    }
+  ]
+}
+```
+
+Three rules decide when `getPersistedSnapshot()` is allowed:
+
+- **The actor must be started.** Asking an actor that was never started
+  throws.
+- **The actor must be between events.** Calling it from inside an action, or
+  from a service's cleanup callback, throws because the runtime is in the
+  middle of a transition or closing a service. It also throws while an event
+  is still waiting in the mailbox, which happens in a snapshot subscriber
+  that runs after another subscriber sent an event.
+- **The machine needs a `version`.** A machine without one cannot be
+  checkpointed.
+
+Capture the checkpoint before `stop()`. Stopping cancels pending timers and
+services, and a stopped actor's checkpoint says "stopped".
+
+Everything in a checkpoint must survive a round trip through JSON unchanged.
+Context holding a `Date`, a class instance, a function, a `Map`, `undefined`
+fields, `NaN` or a cycle makes `getPersistedSnapshot()` throw instead of storing
+a lossy copy. Store dates as ISO strings or timestamps and rebuild them in a
+decoder.
+
+### Keeping a checkpoint current
+
+To store a checkpoint after every change, use `persistCheckpoints` instead of
+calling `getPersistedSnapshot()` from your own subscriber:
+
+<include cwd lang="ts" meta='title="keep.ts"'>
+  snippets/concepts/persistence.ts#keep
+</include>
+
+It writes only after the actor publishes a snapshot, so an event that changes
+nothing writes nothing. It captures a checkpoint only once the actor is between events, so another
+subscriber sending an event can't make a write fail, and it coalesces the
+writes of one burst into the latest state. `save` may be asynchronous; saves
+never overlap. Stopping the actor keeps the last stored checkpoint, which is
+what you resume from. Completing or failing calls `clear`, because a finished
+actor has nothing to resume. Every failure, from a failed checkpoint to a full
+disk, goes to `onError` and leaves the actor running. It throws immediately if
+the machine has no `version`. It returns a subscription; call `unsubscribe()`
+to stop persisting.
+
+## Restoring
+
+Pass the stored data as `snapshot`, with a `restore` object, to `restoreActor`.
+It takes the machine and the same options as `createActor`, minus `input`:
+
+<include cwd lang="ts" meta='title="restore.ts"'>
+  snippets/concepts/persistence.ts#restore
+</include>
+
+Restoring is stricter than parsing JSON, because stored data is untrusted:
+
+- **The machine must match.** The checkpoint records the machine `id`, your
+  `version` and a structural fingerprint of the definition. A different
+  `version` rejects with a mismatch. The same `version` with a changed
+  structure (states, transitions, invocations, timers) rejects with a
+  definition mismatch. The fingerprint cannot see inside your functions, so
+  **you must bump `version` whenever behaviour, services, input schemas or
+  context shape change**.
+- **The context goes through your decoder.** `restore.context` receives the
+  stored value as `unknown` and returns the machine's context type, or throws.
+  A throw rejects the whole checkpoint. A TypeScript type alone validates
+  nothing at runtime.
+- **Unknown fields and impossible configurations reject.** An active state that
+  doesn't exist, a timer for a missing state, or an extra field fails before
+  anything runs.
+- **You don't pass `input`.** The context is restored, not rebuilt.
+
+Constructing the actor validates and decodes, but it starts no service and no
+timer. Work begins when you call `start()`. Plain objects and arrays in the
+decoded context are frozen, like any other context.
+
+## What resumes, and what does not
+
+| Resumes                                                                | Does not happen                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Active states in every region, context, history, completion            | Entry, exit and transition actions are not replayed           |
+| Pending timers, with their **remaining** time                          | Time spent between checkpoint and restore is not counted down |
+| Invoked child machines, at their own state and timers                  | A completed service is not run again                          |
+| A finished, stopped or failed actor, still finished, stopped or failed | A terminal checkpoint never becomes active again              |
+
+Replaying nothing is deliberate. An entry action that sent an email already
+sent it; running it again on restore would send a second one.
+
+### Timers pause while the app is closed
+
+A timer in a checkpoint stores how much time was left, not a deadline. If 4
+seconds of a 10 second timer had passed when you checkpointed, the restored
+timer fires 6 seconds after `start()`, however long the actor was away. A timer
+that already fired is not armed again. If a timer represents a real-world
+deadline, such as an offer that expires at 17:00, store the absolute deadline in
+context and compare it with the current time when you restore.
+
+A custom [clock](/docs/concepts/time-and-delays) needs a `now()` method to
+checkpoint pending timers. The default clock has one.
+
+### Pending services need your consent
+
+A checkpoint records that a promise or callback service was pending. It cannot
+record whether the request reached the server. After a reload, the earlier
+request may have failed, may still be running, or may have been committed.
+
+So restoring a checkpoint with a pending promise or callback service does not
+restart it by default. It throws unless `restartInvocations` returns `true` for
+that service, and returning `false` rejects the checkpoint too. The error says
+why approval is needed and names the service. The policy
+receives:
+
+| Argument                          | Contents                                                             |
+| --------------------------------- | -------------------------------------------------------------------- |
+| `invocation.path`                 | The invocation IDs from the root to the service, for nested children |
+| `invocation.id`, `invocation.src` | The invocation's `id` and the registered name of its service         |
+| `invocation.logicType`            | `"promise"` or `"callback"`                                          |
+| `invocation.input`                | The input captured when the service started, as stored JSON          |
+| `context`                         | The decoded, readonly **root** context, even for a nested service    |
+
+Validate `invocation.input` yourself. The context decoder does not check it,
+and stored JSON can be forged. Approve only work your application can safely
+repeat, or reconcile first, for example by asking the server whether the
+operation ID already succeeded. Reconcile before calling `restoreActor`; the
+policy is synchronous.
+
+When you approve a service, the runtime starts a new invocation with the saved
+input. The old actor's invocation, if the old actor is still alive, cannot
+affect the new one: its late result is ignored.
+
+#### Read-only services restart without approval
+
+A service that only reads, such as a query or a subscription, repeats
+harmlessly, so approving each one by hand is noise. Declare it with
+`restartSafe: true` in `fromPromise` or `fromCallback`. Restoring a checkpoint
+with that service pending then restarts it with its saved input and never
+calls `restartInvocations` for it.
+
+<include cwd lang="ts" meta='title="restart-safe.ts"'>
+  snippets/concepts/persistence.ts#restart-safe
+</include>
+
+Do not set it for a service that writes, sends or charges. A restart-safe
+service receives the stored input as it is, so treat that input as untrusted
+like any other stored data.
+
+Child machines resume at their own state rather than restarting. Supply
+`restore.childContext` to decode each child's context; without it, a checkpoint
+that contains an invoked child is rejected. Every machine in the tree needs a
+`version`.
+
+<Callout type="warn" title="A valid checkpoint is not a lock">
+
+Two tabs or processes can restore the same checkpoint and both continue. The
+runtime has no leader election, lease or revision check. A checkpoint also
+cannot prove it is the newest one. Use your storage layer or server to make
+sure only one actor owns an operation.
+
+</Callout>
+
+## What checkpoints do not guarantee
+
+- **Not rollback and not exactly-once.** Services that ran before the
+  checkpoint, or that you approve to restart, can repeat their effects.
+  Idempotency belongs to your backend.
+- **Not authorization.** Structural validation says the data is well-formed, not
+  that it is yours. Authenticate where you store it, and decode relationships
+  between fields in your decoders.
+- **Not secret-safe.** Context, service input and output are stored as plain
+  JSON. Keep credentials out of them, and redact or encrypt storage as needed.
+- **Not a migration system.** After a `version` bump, older checkpoints reject.
+  Writing code that upgrades stored data to the new shape is your job.
+- **Not a cache.** A QueryClient or other application cache is not serialized.
+
+## What this means for you
+
+- Set `version` on every machine you checkpoint, and bump it when behaviour
+  changes, not only when the structure does.
+- Decode on the way in. Treat the stored value as `unknown`.
+- Make services restartable, declare read-only ones `restartSafe`, or make
+  `restartInvocations` return `false` and surface a recovery error instead.
+- Keep context to plain JSON data.
+- Take checkpoints from a settled subscription and before `stop()`.
+
+## Related
+
+<Cards>
+  <Card
+    title="Persist and resume"
+    href="/docs/guides/persist-and-resume"
+    description="Store checkpoints, restore them and approve restarts step by step."
+  />
+  <Card
+    title="Checkpoint reference"
+    href="/docs/reference/checkpoints"
+    description="The persisted snapshot format and restore options."
+  />
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="How the services a checkpoint records are started and cancelled."
+  />
+  <Card
+    title="Boundaries"
+    href="/docs/concepts/boundaries"
+    description="What the runtime leaves to your application."
+  />
+</Cards>

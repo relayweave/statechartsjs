@@ -1,0 +1,262 @@
+---
+title: States and transitions
+description: How events move a machine between states, and how the runtime picks one handler when several could apply.
+---
+
+import {
+  checkoutMachine,
+  intakeMachine,
+  kioskMachine,
+  sessionMachine,
+  uploadMachine,
+  wizardMachine,
+} from "@snippets/concepts/states-and-transitions"
+
+A machine is always in a **state**. It changes state only when an **event**
+arrives and a **transition** that handles that event is enabled. Every other
+event is ignored. This page explains how the runtime decides which transition
+applies, what happens to the states it leaves and enters, and how to make an
+event unavailable on purpose.
+
+## States, events and transitions
+
+A state is a named situation the machine can be in, such as `drafting` or
+`uploading`. An event is a plain object with a string `type` and optional
+payload fields. A transition says: _in this state, when this event arrives, go
+there and do this_. You write transitions under `on`, keyed by event type.
+
+```ts
+actor.send({ type: "EDIT", title: "Statecharts 101" })
+```
+
+Events are objects only. `send` throws a `TypeError` for a string or any value
+without a string `type`. Declare the events a machine accepts with `event()` and
+`payload<T>()` inside [`setup`](/docs/guides/typing-machines). Those
+declarations make `send` and every handler type-checked. They are not runtime
+validation: the runtime does not check payload fields.
+
+## Targets
+
+A transition's `target` names the state to enter. Targets are strings, and the
+prefix decides where the search starts.
+
+| Target              | Resolves to                                    |
+| ------------------- | ---------------------------------------------- |
+| `"password"`        | A sibling of the state that owns the handler   |
+| `".password"`       | A child of the state that owns the handler     |
+| `"#plan"`           | The state declared with `id: "plan"`           |
+| `"#wizard.aborted"` | A state by its full path from the machine `id` |
+
+Dots address nested states: `"account.password"` is the `password` child of the
+sibling `account`. A handler on the machine root resolves unprefixed targets
+from the root.
+
+<include cwd lang="ts" meta='title="wizard.ts"'>
+  snippets/concepts/states-and-transitions.ts#targets
+</include>
+
+<MachineDiagram machine={wizardMachine} />
+
+The machine checks every target when you create it. An unknown state or an
+empty string throws immediately, and the message names the definition path, for
+example `machine.states.a.on.GO.target`. With `setup` you also get the check at
+compile time: TypeScript rejects a sibling target that does not exist.
+
+Where a target sits in the hierarchy decides which states exit and enter. See
+[hierarchy and parallel states](/docs/concepts/hierarchy-and-parallel) for the
+rules.
+
+## Guards
+
+A **guard** is a synchronous function that returns `true` or `false`. A
+transition with a guard applies only when the guard returns `true`. Guards read
+context and the event; they must not change anything. `context` is deeply
+readonly in the callback's type, so an assignment or `push` into it does not
+compile.
+
+To choose between outcomes, give `on` an array. The runtime tries the
+alternatives in order and takes the first enabled one. It does not evaluate the
+guards after it.
+
+<include cwd lang="ts" meta='title="checkout.ts"'>
+  snippets/concepts/states-and-transitions.ts#guards
+</include>
+
+Click **ADD** twice, then **CHECKOUT**. Reset and click **ADD** three times
+instead: the total reaches 120 and the first guard wins. With an empty cart,
+**CHECKOUT** stays disabled because no alternative is enabled.
+
+<MachineDemo
+  machine={checkoutMachine}
+  events={[{ type: "ADD" }, { type: "CHECKOUT" }, { type: "BACK" }]}
+/>
+
+A rejected guard does not consume the event. If no alternative in the state is
+enabled, the runtime keeps looking in the parent state, as the next section
+describes. `snapshot.can(event)` runs the same guards and reports whether the
+event would be handled right now. It runs no actions.
+
+<Callout type="warn">
+  `can` is `false` for a handler that has neither a `target` nor `actions`, even
+  though the event matches. Such a handler would change nothing, so the runtime
+  does not count it as available.
+</Callout>
+
+## Targetless, self-target and reenter
+
+Three kinds of transition keep you in the same place. They differ in what runs.
+
+| Transition                                   | Transition actions | Source state exits and enters | Children restart |
+| -------------------------------------------- | ------------------ | ----------------------------- | ---------------- |
+| No `target`                                  | Run                | No                            | No               |
+| `target` is the source itself                | Run                | No                            | Yes              |
+| `target` is the source, with `reenter: true` | Run                | Yes                           | Yes              |
+
+A targetless transition is how you update context in place. A transition to
+itself restarts the children of a compound state but keeps the state itself
+active, so its entry actions, timers and services keep running. Use `reenter`
+when you want the state to start over completely, including the timers and
+services it owns.
+
+On an atomic state, a plain self-target and a targetless transition behave the
+same: only the transition's actions run. `reenter: true` is what makes the
+state exit and enter.
+
+The machine below counts how often each lifecycle action runs. Click **NEXT**,
+then compare **TOUCH**, **RESTART** and **REENTER** by watching the context.
+
+<include cwd lang="ts" meta='title="session.ts"'>
+  snippets/concepts/states-and-transitions.ts#lifecycle
+</include>
+
+<MachineDemo
+  machine={sessionMachine}
+  events={[
+    { type: "TOUCH" },
+    { type: "NEXT" },
+    { type: "RESTART" },
+    { type: "REENTER" },
+  ]}
+/>
+
+## Which handler wins
+
+When an event arrives, the runtime searches from the most deeply nested active
+state outward and stops at the first enabled handler.
+
+1. In the deepest active state, try the handlers for the exact event type, in
+   the order you wrote them. A guard that returns `false` skips that handler.
+2. If none is enabled, try the state's wildcard handler (`"*"`).
+3. If none is enabled, repeat in the parent state, up to the machine root.
+4. If nothing is enabled anywhere, the event is ignored.
+
+A handler on the machine root therefore acts as a fallback for every state that
+does not handle the event itself. In a parallel configuration, every active
+region is searched. The next section covers the one way to stop the search early.
+
+## Forbidden handlers
+
+Setting an event to `undefined` in `on` forbids it. The state handles the event
+by doing nothing, and the search stops there: parents never see it. This is
+different from a rejected guard, which lets the event fall through.
+
+<include cwd lang="ts" meta='title="upload.ts"'>
+  snippets/concepts/states-and-transitions.ts#forbidden
+</include>
+
+The root handler cancels an upload in `idle` and `uploading`. In `finalizing`
+the forbidden handler wins, so **CANCEL** is disabled there and sending it
+changes nothing.
+
+<MachineDemo
+  machine={uploadMachine}
+  events={[
+    { type: "START" },
+    { type: "FINISH" },
+    { type: "COMPLETE" },
+    { type: "CANCEL" },
+  ]}
+/>
+
+## Wildcard handlers
+
+The key `"*"` matches any event the state has no exact handler for. Only the
+full wildcard exists: a pattern such as `"user.*"` throws when you create the
+machine.
+
+A wildcard is part of its own state, so it runs before any parent handler.
+That makes a wildcard in a child shadow every handler above it, including root
+handlers. In `welcome` below, **RESET** is counted instead of reaching the root
+handler. In `browsing`, which has no wildcard, **RESET** works.
+
+<include cwd lang="ts" meta='title="kiosk.ts"'>
+  snippets/concepts/states-and-transitions.ts#wildcard
+</include>
+
+<MachineDemo
+  machine={kioskMachine}
+  events={[{ type: "START" }, { type: "BROWSE" }, { type: "RESET" }]}
+/>
+
+## Eventless transitions and `raise`
+
+A transition under `always` has no event. The runtime takes it as soon as its
+guard allows, right after the transition that led into the state. Use it for
+routing decisions: the machine enters `triage`, evaluates the guards and leaves
+before it publishes a snapshot. No subscriber and no `getSnapshot()` call ever
+sees `triage`.
+
+`raise` sends an event to the machine itself. A raised event is handled
+immediately after the current transition and its eventless follow-ups, ahead of
+any event waiting in the mailbox. Here `SUBMIT` raises `AUDIT`, and the state
+the machine settles into handles it:
+
+<include cwd lang="ts" meta='title="intake.ts"'>
+  snippets/concepts/states-and-transitions.ts#eventless
+</include>
+
+Click **BUMP** twice, then **SUBMIT**. The priority reaches 8, `triage` routes to
+`urgent`, and `audited` is already `true` in the first snapshot you see.
+
+<MachineDemo
+  machine={intakeMachine}
+  events={[{ type: "BUMP" }, { type: "SUBMIT" }, { type: "BACK" }]}
+/>
+
+The exact order of all of this is the subject of the
+[execution model](/docs/concepts/execution-model).
+
+## What this means for you
+
+- An event no state handles is not an error. The machine ignores it: the
+  snapshot stays the same and subscribers are not notified. Use `snapshot.can(event)` to disable
+  controls instead of tracking your own flags.
+- Order matters in an array of alternatives. Put the most specific guard first
+  and an unguarded fallback last.
+- A wildcard in a child hides parent handlers for every event. Add it to the
+  root unless you mean to block the parents.
+- Guards run during planning and again whenever something calls `can`. Keep
+  them free of side effects.
+- An `always` transition that keeps leading back into an enabled `always`
+  transition never settles. After 1000 internal steps the actor stops with an
+  error and the snapshot has `status: "error"`.
+
+## Learn more
+
+<Cards>
+  <Card
+    title="Hierarchy and parallel states"
+    href="/docs/concepts/hierarchy-and-parallel"
+    description="Compound states, regions, final states and history."
+  />
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="The exact order of exits, actions, entries and raised events."
+  />
+  <Card
+    title="Machine config reference"
+    href="/docs/reference/machine-config"
+    description="Every state node and transition field."
+  />
+</Cards>

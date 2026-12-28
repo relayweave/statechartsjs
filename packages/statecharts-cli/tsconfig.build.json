@@ -1,0 +1,10 @@
+{
+  "extends": "@relayweave/typescript-config/library.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "exclude": ["test", "src/**/*.test.ts", "node_modules", "dist"]
+}

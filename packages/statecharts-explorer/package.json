@@ -1,0 +1,123 @@
+{
+  "name": "@relayweave/statecharts-explorer",
+  "version": "0.0.0",
+  "private": false,
+  "description": "Read-only statechart path and scenario explorer",
+  "keywords": [
+    "explorer",
+    "react",
+    "state-machine",
+    "statechart",
+    "visualization"
+  ],
+  "homepage": "https://github.com/relayweave/statechartsjs/tree/main/packages/statecharts-explorer#readme",
+  "bugs": {
+    "url": "https://github.com/relayweave/statechartsjs/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Ben Sutherland",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/relayweave/statechartsjs.git",
+    "directory": "packages/statecharts-explorer"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "import": "./dist/ui/index.js"
+    },
+    "./ui/styles.css": "./dist/ui/explorer.css",
+    "./ui/live.css": "./dist/ui/live.css",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../tooling/fs.mjs cp \"src/ui/*.css\" dist/ui && vite build",
+    "clean": "node ../../tooling/fs.mjs rm dist coverage \"*.tgz\"",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "package:check": "publint && attw --pack . --profile esm-only --exclude-entrypoints ./ui/styles.css ./ui/live.css --format ascii",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@relayweave/statecharts": "workspace:*",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@relayweave/typescript-config": "workspace:*",
+    "@relayweave/vitest-config": "workspace:*",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@xyflow/react": "^13.1.0",
+    "elkjs": "^0.12.2",
+    "jsdom": "^31.3.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@xyflow/react": "^13.0.3",
+    "elkjs": "^0.12.2",
+    "lucide-react": "^1.84.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@fontsource-variable/geist": {
+      "optional": true
+    },
+    "@fontsource-variable/geist-mono": {
+      "optional": true
+    },
+    "@xyflow/react": {
+      "optional": true
+    },
+    "elkjs": {
+      "optional": true
+    },
+    "lucide-react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

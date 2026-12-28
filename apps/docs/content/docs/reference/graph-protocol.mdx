@@ -1,0 +1,215 @@
+---
+title: Graph protocol
+description: GraphModel version 2, GraphNode, GraphEdge, parseGraph, and the InspectionEvent records an actor emits.
+---
+
+Two data formats describe a machine without exposing its code. The **graph** (`GraphModel`, version 2) is the compiled structure of a definition. **Inspection events** (`InspectionEvent`, version 1) are records of what a running actor did. Both are exported from `@relayweave/statecharts`. Read [Inspection](/docs/concepts/inspection) for how they fit together and [Inspect execution](/docs/guides/inspect-execution) for use.
+
+```ts
+import { parseGraph } from "@relayweave/statecharts"
+import type {
+  GraphModel,
+  GraphNode,
+  GraphEdge,
+  InspectionEvent,
+  SnapshotLike,
+} from "@relayweave/statecharts"
+```
+
+The graph is structural. It carries names, not behavior: guard and action names appear as strings, and nothing in it can be executed or resumed. A graph is not a [checkpoint](/docs/reference/checkpoints).
+
+## GraphModel
+
+```ts
+interface GraphModel {
+  readonly version: 2
+  readonly id: string
+  readonly nodes: readonly GraphNode[]
+  readonly edges: readonly GraphEdge[]
+}
+```
+
+| Field     | Description                                                                              |
+| --------- | ---------------------------------------------------------------------------------------- |
+| `version` | Always `2`. Version 1 graphs are rejected by `parseGraph`; export a fresh graph instead. |
+| `id`      | The machine id. Equals the `id` of the root node.                                        |
+| `nodes`   | Every state, including the root, in definition order (parents before children).          |
+| `edges`   | Every transition, in definition order.                                                   |
+
+`machine.getGraph()` returns the graph. The object is created once at compile time and returned on every call; treat it as read-only.
+
+## GraphNode
+
+```ts
+interface GraphNode {
+  readonly id: string
+  readonly key: string
+  readonly parent?: string
+  readonly type: string
+  readonly initial?: string
+  readonly history?: string
+  readonly historyTarget?: string
+  readonly tags: readonly string[]
+  readonly meta?: Readonly<Record<string, unknown>>
+  readonly entry: readonly string[]
+  readonly exit: readonly string[]
+  readonly invokes: readonly { readonly id: string; readonly src: string }[]
+}
+```
+
+| Field           | Description                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Unique state id, as used in targets and snapshots.                                                                                                                                                   |
+| `key`           | The key under the parent's `states`. For the root, the machine id.                                                                                                                                   |
+| `parent`        | Id of the parent node. Absent on the root only.                                                                                                                                                      |
+| `type`          | `"atomic"`, `"compound"`, `"parallel"`, `"final"` or `"history"`. Typed as `string`.                                                                                                                 |
+| `initial`       | Key (not id) of the initial child. Present on compound nodes only.                                                                                                                                   |
+| `history`       | `"shallow"` or `"deep"`. Present on history nodes only; `"shallow"` when the config omitted it.                                                                                                      |
+| `historyTarget` | Id of the explicit default of a history node, when `target` was set.                                                                                                                                 |
+| `tags`          | The state's tags. Empty array when none.                                                                                                                                                             |
+| `meta`          | The state's `meta`, when set.                                                                                                                                                                        |
+| `entry`, `exit` | Action labels in order. A named action is its name; an inline function is its function name or `"inline"`; a helper action is its type (`relayweave.assign`, `relayweave.raise`, `relayweave.emit`). |
+| `invokes`       | The state's invocations. `src` is the registered actor name; for an inline service, its `logicType` (`"promise"` or `"callback"`); for an inline child machine, the machine id.                      |
+
+## GraphEdge
+
+```ts
+interface GraphEdge {
+  readonly id: string
+  readonly source: string
+  readonly targets: readonly string[]
+  readonly event: string
+  readonly kind: "event" | "always" | "after" | "done" | "error"
+  readonly order: number
+  readonly forbidden: boolean
+  readonly delay?: number | string
+  readonly invocationId?: string
+  readonly guard?: string
+  readonly actions: readonly string[]
+  readonly reenter: boolean
+}
+```
+
+| Field          | Description                                                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | Opaque, unique edge id. Also the `transitionId` of inspection records. Do not parse it.                                                                                       |
+| `source`       | Id of the state that declares the transition.                                                                                                                                 |
+| `targets`      | Ids of the resolved target states. Empty for a targetless or forbidden handler. A history target is the history node's id.                                                    |
+| `event`        | The event descriptor; see below.                                                                                                                                              |
+| `kind`         | `"event"` for `on` handlers, `"always"` for eventless handlers, `"after"` for delayed ones, `"done"` for state or invocation completion, `"error"` for an invocation failure. |
+| `order`        | Index among the ordered alternatives for the same source and event. `0` for a single handler.                                                                                 |
+| `forbidden`    | `true` when the handler is an explicitly undefined entry. A forbidden edge has no targets, no actions and no guard.                                                           |
+| `delay`        | Present on `after` edges: the number of milliseconds, or the delay name.                                                                                                      |
+| `invocationId` | Present on `done` and `error` edges that belong to an invocation.                                                                                                             |
+| `guard`        | The guard's name, `"inline"` for an anonymous function. Absent when the transition has no guard.                                                                              |
+| `actions`      | Action labels, in order, labelled as in `GraphNode.entry`.                                                                                                                    |
+| `reenter`      | The `reenter` flag.                                                                                                                                                           |
+
+The `event` descriptor by kind:
+
+| `kind`   | `event`                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| `event`  | The event type, or `"*"` for the wildcard handler.                                                      |
+| `always` | `"always"`.                                                                                             |
+| `after`  | A string starting with `relayweave.after.`. Opaque; use `delay`.                                        |
+| `done`   | `relayweave.done.state.STATEID` for a state, or `relayweave.done.actor.INVOCATIONID` for an invocation. |
+| `error`  | `relayweave.error.actor.INVOCATIONID`.                                                                  |
+
+A targetless handler has `targets: []` and `forbidden: false`; it can still carry actions. A forbidden handler has `forbidden: true`. Root-level and wildcard handlers are reported on their own source node, not copied onto child states.
+
+## parseGraph
+
+```ts
+function parseGraph(input: unknown): GraphModel
+```
+
+Validates untrusted data, such as a graph read from a file or received over a network, and returns it as a `GraphModel`. `input` may be an already-parsed value only; it is not a JSON string. The result is a copy that contains only the fields of the protocol.
+
+`parseGraph` checks structure: version, field names and types, one root that matches `graph.id`, unique node ids, resolvable parents, no hierarchy cycle, `initial` on compound nodes only, parallel nodes with regions, history defaults that resolve without a cycle, unique edge ids, existing sources and targets, consistent `kind`, `event`, `delay` and `invocationId`, and that forbidden handlers carry no behavior. It never evaluates a name.
+
+Throws `TypeError` with `PATH: DESCRIPTION`. Examples:
+
+| Message                                        | Cause                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| `graph.version: expected protocol version 2`   | Any other version, including `1`.                             |
+| `graph.FIELD: unsupported field`               | An unknown field. Unknown fields are rejected at every level. |
+| `graph.nodes: expected nonempty node array`    | `nodes` is empty or not an array.                             |
+| `graph.nodes[N].id: duplicate node id`         | Two nodes share an id.                                        |
+| `graph.nodes[N].parent: unknown parent`        | The parent does not exist.                                    |
+| `graph.edges[N].targets: unknown target node`  | An edge targets a missing node.                               |
+| `graph.edges[N].kind: unknown transition kind` | `kind` is not one of the five.                                |
+
+Data that is not JSON-safe is rejected as well (`graph: expected JSON-safe data` and related messages).
+
+## InspectionEvent
+
+```ts
+interface InspectionEvent {
+  readonly version: 1
+  readonly sequence: number
+  readonly actorId: string
+  readonly type: string
+  readonly event?: EventObject
+  readonly nodeId?: string
+  readonly transitionId?: string
+  readonly invocationId?: string
+  readonly result?: boolean
+  readonly snapshot?: SnapshotLike
+  readonly detail?: unknown
+}
+
+type SnapshotLike = Pick<Snapshot, "value" | "status" | "active">
+```
+
+An actor created with an `inspect` callback ([`ActorOptions`](/docs/reference/actor-and-snapshot#actoroptions)) calls it once per record, synchronously. Without the callback nothing is built.
+
+| Field          | Description                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------- |
+| `version`      | Always `1`.                                                                                       |
+| `sequence`     | Starts at `1` per actor and increases by `1` for each record.                                     |
+| `actorId`      | `actor-N`, unique within the process. A child machine invoked by the actor has its own `actorId`. |
+| `type`         | The record type; see the table below. Typed as `string`.                                          |
+| `event`        | The event that caused the record, when there is one.                                              |
+| `nodeId`       | The state concerned.                                                                              |
+| `transitionId` | The `GraphEdge.id` concerned.                                                                     |
+| `invocationId` | The invocation concerned.                                                                         |
+| `result`       | The result of a guard.                                                                            |
+| `snapshot`     | On `snapshot` records, the published snapshot.                                                    |
+| `detail`       | Type-specific data.                                                                               |
+
+Only fields that apply are present. Retained records share the objects they point to: do not mutate `event`, `snapshot` or `detail`, and redact sensitive context before you store them.
+
+### Record types
+
+| `type`                | Fields                                                      | `detail`                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `created`             | n/a                                                         | `{ machineId }`                                                                                                                          |
+| `started`             | n/a                                                         | n/a                                                                                                                                      |
+| `restored`            | n/a                                                         | `{ machineId, checkpointVersion: 1 }`                                                                                                    |
+| `stopped`             | n/a                                                         | n/a                                                                                                                                      |
+| `completed`           | n/a                                                         | n/a                                                                                                                                      |
+| `error`               | n/a                                                         | the error                                                                                                                                |
+| `snapshot`            | `snapshot`                                                  | n/a                                                                                                                                      |
+| `event`               | `event`                                                     | `{ accepted: boolean }`; `{ accepted: true, internal: true }` for events the runtime queued itself (service results, timers, `sendBack`) |
+| `entry`               | `event`, `nodeId`                                           | n/a                                                                                                                                      |
+| `exit`                | `event`, `nodeId`                                           | n/a                                                                                                                                      |
+| `transition`          | `event`, `nodeId` (the source), `transitionId`              | n/a                                                                                                                                      |
+| `guard`               | `event`, `nodeId`, `transitionId`, `result`                 | `{ guard: name }`                                                                                                                        |
+| `no-transition`       | `event`                                                     | `{ reason: "forbidden" }` or `{ reason: "no enabled handler" }`                                                                          |
+| `forbidden`           | `event`, `nodeId`, `transitionId`                           | `{ reason: "explicit forbidden handler" }`                                                                                               |
+| `transition-conflict` | `event`, `nodeId`, `transitionId` (the rejected transition) | `{ winner: transitionId, reason: "overlapping exit sets" }`                                                                              |
+| `state-start`         | `event`, `nodeId`                                           | n/a                                                                                                                                      |
+| `action`              | `event`                                                     | `{ name }`                                                                                                                               |
+| `emit`                | `event` (the emitted event)                                 | n/a                                                                                                                                      |
+| `raise`               | `event` (the raised event)                                  | `{ internal: true }`                                                                                                                     |
+| `service-start`       | `event`, `nodeId`, `invocationId`                           | n/a                                                                                                                                      |
+| `service-stop`        | `nodeId`, `invocationId`                                    | `{ reason: "cancelled" }`, `"done"` or `"error"`                                                                                         |
+| `service-settle`      | `nodeId`, `invocationId`                                    | `{ status: "done" }`                                                                                                                     |
+| `service-error`       | `event` (the error event), `nodeId`, `invocationId`         | the error                                                                                                                                |
+| `timer-start`         | `event`, `nodeId`                                           | `{ delay }`                                                                                                                              |
+| `timer-fire`          | `nodeId`                                                    | `{ delay }`                                                                                                                              |
+| `timer-cancel`        | `nodeId`                                                    | n/a                                                                                                                                      |
+
+Guard results are recorded as the guard is evaluated during selection; a `guard` record with `result: true` does not mean that transition was taken. The `transition` record identifies the transition that was. `snapshot` records appear once per processed event, after that event's other records.
+
+The set of `type` values can grow in later versions; handle unknown types by ignoring them.

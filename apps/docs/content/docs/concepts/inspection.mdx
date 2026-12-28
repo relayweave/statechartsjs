@@ -1,0 +1,207 @@
+---
+title: Inspection
+description: The structural graph of a machine and the live records an actor emits as it runs.
+---
+
+import { reviewMachine } from "@snippets/concepts/inspection"
+
+Two separate things let tools see inside a machine. The **graph** describes the
+machine's structure: its states, transitions and ordering, as plain data. **Inspection
+records** describe what one running actor did: which transitions it
+evaluated, which guard decided, which services and timers started and stopped.
+The graph is the map; the records are the route one actor took.
+
+We'll use a small review machine. `PUBLISH` tries a guarded transition first and
+falls back to `blocked`.
+
+<include cwd lang="ts" meta='title="review.ts"'>
+  snippets/concepts/inspection.ts#machine
+</include>
+
+<MachineDiagram machine={reviewMachine} />
+
+## The graph is structure, not behavior
+
+`machine.getGraph()` returns a `GraphModel` (version 2) built when the machine
+was compiled. It has `nodes` for states and `edges` for transitions.
+
+<include cwd lang="ts" meta='title="graph.ts"'>
+  snippets/concepts/inspection.ts#graph
+</include>
+
+For the `PUBLISH` handler, the graph holds two edges in written order. This is
+the first one:
+
+```json
+{
+  "id": "[\"review.editing\",\"PUBLISH\",\"event\",0]",
+  "source": "review.editing",
+  "targets": ["review.published"],
+  "event": "PUBLISH",
+  "kind": "event",
+  "order": 0,
+  "forbidden": false,
+  "guard": "guard",
+  "actions": [],
+  "reenter": false
+}
+```
+
+- **Edges keep alternatives in order.** `order` records the position among
+  transitions for the same event in the same state. An edge without a `guard` is
+  the fallback.
+- **`kind` says why an edge fires:** `event`, `always` (eventless), `after`
+  (a timer), `done` (a service or state finished) or `error` (a service
+  failed). Delayed edges carry their `delay`, and service edges their
+  `invocationId`.
+- **A forbidden handler is different from a handler with no target.**
+  `forbidden: true` means the event is deliberately consumed and nothing
+  happens. `targets: []` with `forbidden: false` is a targetless transition that
+  can still run actions.
+- **Nodes** carry `type`, `initial`, `parent`, `tags`, `meta`, the names of
+  their `entry` and `exit` actions and their invocations.
+
+The graph holds names and relationships only. A guard appears as a label, here
+the generic `"guard"` because it is an inline function. A named guard shows its
+name. The function body, the service implementation, input validators and
+credentials are not in it, and exporting a name does not export what it refers
+to.
+
+Edge and node identifiers are opaque. Compare them for equality, as the records
+below do; don't split them into parts.
+
+Three versions exist and they are independent: the graph is version 2, inspection
+records are version 1, and [checkpoints](/docs/concepts/persistence) are
+version 1. A graph cannot resume an actor, and a checkpoint is not a graph.
+
+### Importing a graph you did not produce
+
+Tools exchange graphs as JSON. Anything read from a file, a network response or
+a paste box is untrusted. `parseGraph(value)` checks the shape and the
+references (every edge targets a real state and alternatives are in a consistent
+order) and throws an error that names the
+offending path. It rejects a graph with another `version` rather than guessing.
+
+Importing never runs code. A parsed graph is for display and analysis. It does
+not create a machine you can start.
+
+## Live inspection
+
+Pass `inspect` when you create an actor. The runtime calls it synchronously
+with one record per event of interest.
+
+<include cwd lang="ts" meta='title="recorder.ts"'>
+  snippets/concepts/inspection.ts#recorder
+</include>
+
+Each record has `version`, `sequence` (it starts at 1 and rises by one),
+`actorId` and `type`. Depending on the type it can also carry `event`,
+`nodeId`, `transitionId`, `invocationId`, a guard `result`, a structural
+`snapshot` (`value`, `status`, `active`) and a `detail`.
+
+Sending `PUBLISH` before any approval produces these records for the actor
+above:
+
+| `sequence` | `type`                | Evidence                                      |
+| ---------- | --------------------- | --------------------------------------------- |
+| 1–2        | `created`, `started`  | `detail.machineId` is `"review"`              |
+| 3–4        | `entry`               | `nodeId` `review`, then `review.editing`      |
+| 5          | `snapshot`            | The settled initial snapshot                  |
+| 6          | `event`               | `detail.accepted` is `true`                   |
+| 7          | `guard`               | `transitionId` is edge 0, `result` is `false` |
+| 8          | `exit`                | `nodeId` is `review.editing`                  |
+| 9          | `transition`          | `transitionId` is edge 1, the fallback        |
+| 10         | `entry`               | `nodeId` is `review.blocked`                  |
+| 11         | `snapshot`            | The settled snapshot after the event          |
+| 12–13      | `stopped`, `snapshot` | After `actor.stop()`                          |
+
+A `snapshot` record follows an event only when the event published a snapshot. An event that changed nothing, such as a rejected guard, leaves its `event`, `guard` and `no-transition` records and no `snapshot`.
+
+The same `type` field reports `action`, `emit`, `raise`, `forbidden`,
+`no-transition`, `transition-conflict`, `service-start`, `service-settle`,
+`service-error`, `service-stop`, `timer-start`, `timer-fire`, `timer-cancel`,
+`restored`, `error` and `completed`. It is a string, so a tool should ignore
+types it doesn't know.
+
+### Guard evidence is what actually happened
+
+The `guard` record comes from the evaluation that selected the transition. The
+runtime does not call the guard a second time for the inspector, so a guard
+with a side effect or a changing result cannot disagree with the record.
+
+Two details prevent misreading the records:
+
+- A guard that returned `true` is not proof its transition ran. When
+  parallel regions both pass guards but their exits overlap, a
+  `transition-conflict` record names the transition that was rejected and its
+  `winner`.
+- A `transition` record is the only proof that a transition was taken.
+
+### Redaction and retention are yours
+
+Records can contain what your events contain. The recorder above keeps
+identifiers and outcomes and drops `event` and `snapshot`, because an `APPROVE`
+comment can be sensitive. It also caps what it stores. The runtime keeps no
+history of its own: it builds records only when you pass `inspect`, hands them
+to you, and forgets them. How long to keep them, what to redact, what timestamp
+to attach and where to send them is application policy. Treat the event and
+snapshot objects in a record as read-only.
+
+### Seeing a live actor
+
+You can read records yourself or draw them. `@relayweave/statecharts-explorer/ui` exports `createInspectionRecorder`, a bounded store you pass as `inspect`, and `ActorInspector`, a component that draws the actor's compiled graph and highlights the active states as it changes. The recorder keeps 200 records unless you set a `limit`, counts what it dropped, and keeps only the structural part of each `snapshot`. The inspector is read-only unless you give it events to offer, and it never starts the actor. The [guide](/docs/guides/inspect-execution) shows how to embed it and the [reference](/docs/reference/inspector) lists the props.
+
+If your inspector throws, the runtime reports the error to the host
+asynchronously and carries on. Transition selection, the mailbox and other
+subscribers are unaffected.
+
+<Callout type="info" title="Inspection is local">
+
+`inspect` is an in-process callback. The runtime has no network endpoint, no
+remote control channel and no trace transport. The workbench and explorer read
+records from a callback you wire up. Stepping through recorded history shows
+saved snapshots and never re-sends events or reruns effects.
+
+</Callout>
+
+## What this means for you
+
+- Use the graph to draw or analyze a machine, and records to explain one
+  actor's run.
+- Pass imported graphs through `parseGraph`, and don't treat them as
+  executable.
+- Tell "the guard was false" (a `guard` record with `result: false`) apart from
+  "no handler" (`no-transition`) and "blocked on purpose" (`forbidden`).
+- Redact before you store records, and bound how many you keep.
+- Regenerate exported graphs when you upgrade the library, because a graph with
+  another protocol version is rejected.
+
+## Related
+
+<Cards>
+  <Card
+    title="Inspect execution"
+    href="/docs/guides/inspect-execution"
+    description="Collect records and use the workbench."
+  />
+  <Card
+    title="Inspector reference"
+    href="/docs/reference/inspector"
+    description="The recorder, ActorInspector and the graph canvas."
+  />
+  <Card
+    title="Graph protocol reference"
+    href="/docs/reference/graph-protocol"
+    description="Every field of GraphModel v2 and InspectionEvent v1."
+  />
+  <Card
+    title="Explore machines"
+    href="/docs/guides/explore-machines"
+    description="Draw the graph and record scenarios with the CLI."
+  />
+  <Card
+    title="Verification"
+    href="/docs/concepts/verification"
+    description="Checks and reports reuse the graph and inspection records."
+  />
+</Cards>

@@ -1,0 +1,152 @@
+---
+title: Time and delays
+description: How after transitions work, who owns a timer, and how to control time in tests with an injected clock.
+---
+
+import { retryMachine } from "@snippets/concepts/time-and-delays"
+
+A state can declare **delayed transitions** with `after`. When the state is
+entered, the runtime starts a timer for each one. If the timer fires while the
+state is still active, the transition is taken. Leave the state first and the
+timer is cancelled. Timers use a **clock** that you can replace, so tests can
+move time forward without waiting.
+
+All samples import from `@relayweave/statecharts`.
+
+## Declaring a delay
+
+An `after` key is either a number of milliseconds or the name of a delay. A
+named delay is either a number or a function that returns one.
+
+| Form    | Example                                                                         | Value                                   |
+| ------- | ------------------------------------------------------------------------------- | --------------------------------------- |
+| Numeric | `after: { 30_000: "closed" }`                                                   | Constant                                |
+| Named   | `after: { attemptTimeout: "timedOut" }` with `delays: { attemptTimeout: 5000 }` | Constant                                |
+| Dynamic | `after: { backoff: "trying" }` with `delays: { backoff: ({ context }) => … }`   | Computed each time the state is entered |
+
+A dynamic delay receives the context and the event that caused the entry, and
+it runs **once per entry**: updating context while the state is active doesn't
+restart or resize the timer that is already running. A delay must be a finite,
+non-negative number. A negative or non-finite result fails the actor. A named
+delay with no implementation makes `createActor` throw, naming the delay and
+where it is used.
+
+<include cwd lang="ts" meta='title="retry.ts"'>
+  snippets/concepts/time-and-delays.ts#retry
+</include>
+
+<MachineDiagram machine={retryMachine} />
+
+This machine waits `100 × 2^attempt` ms before each attempt: 100 ms first, then
+200 ms after one failure. Each attempt has a 5 second timeout. The dynamic delay
+reads `attempt` as it was when `waiting` was entered.
+
+To watch both timers run, play the recorded scenarios for this machine in the
+explorer. Timer steps advance virtual time, so nothing waits in real time.
+
+<ExplorerFrame machine="retry" height={540} />
+
+## A timer belongs to its state
+
+A timer's lifetime is the same as a [service's](/docs/concepts/services-and-effects):
+
+- It starts when the state is entered.
+- It is cancelled when the state is exited, including when the actor stops or
+  reaches a final state. A cancelled timer never fires late.
+- It fires at most once per entry. A delayed transition with no `target` runs its
+  actions once, and its timer is not armed again until the state is re-entered.
+
+In the retry machine, taking `FAIL` from `trying` cancels the 5 second timeout,
+and entering `waiting` starts the next backoff.
+
+### Parents keep their timers
+
+A timer declared on a parent state keeps running while its **child** states
+change. Only exiting the parent cancels it, and only an explicit re-entry with
+`reenter: true` restarts it from zero.
+
+<include cwd lang="ts" meta='title="panel.ts"'>
+  snippets/concepts/time-and-delays.ts#panel
+</include>
+
+If `open` is entered at time 0 and the user moves `list → detail → list` at
+20 seconds, the panel still closes at 30 seconds. `REOPEN` exits and re-enters
+`open`: its timer restarts with a new 30 second deadline and the panel goes
+back to its initial child, `list`. Once the panel is `closed`, no timer remains.
+
+## Clocks
+
+Every actor has a clock with two required methods, `setTimeout` and
+`clearTimeout`, and an optional `now()`. You choose it with the `clock` actor
+option. A child machine invoked by the actor uses the same clock.
+
+**The default clock** uses the host's timers and `performance.now()`. The host's
+`setTimeout` can't hold a delay longer than 2,147,483,647 ms (about 24.8 days)
+and fires an oversized delay almost immediately. The default clock splits such a
+delay into a series of shorter timers, keeping cancellation working, so a long
+`after` waits the full time. A clock you inject keeps whatever range it supports.
+
+**An injected clock** replaces time entirely. This is how you test timing
+without sleeping:
+
+<include cwd lang="ts" meta='title="manual-clock.ts"'>
+  snippets/concepts/time-and-delays.ts#clock
+</include>
+
+`ManualClock` stores timers and runs them when you call `advance`. Timers run by deadline, and ones due at the same moment run in the order they
+were created. Then a test
+drives the retry machine through its first backoffs:
+
+<include cwd lang="ts" meta='title="retry-test.ts"'>
+  snippets/concepts/time-and-delays.ts#usage
+</include>
+
+`runRetry()` returns `["waiting", "trying", "waiting", "trying", "timedOut"]`
+and finishes instantly. `clock.pending` shows how many timers the actor holds,
+which is a direct way to assert that leaving a state cancelled its timers.
+
+## Timers and checkpoints
+
+A [checkpoint](/docs/concepts/persistence) records each pending timer's
+**remaining** time, and a restored actor continues the countdown from there,
+without counting the time the app was closed. To read the remaining time the
+runtime needs `now()`: a custom clock without `now()` makes
+`getPersistedSnapshot()` throw when timers are pending, and `now()` must report
+finite, non-decreasing milliseconds. A restored timer uses the saved remaining
+time and does not re-evaluate a dynamic delay.
+
+## What this means for you
+
+- **Put the timer on the state whose lifetime it describes.** A timeout for an
+  operation belongs on the state that runs it, so leaving that state cancels it.
+- **Don't expect a timer to be a deadline.** It measures running time on the
+  actor's clock. If an offer ends at 17:00, store the absolute time in context and
+  compare it when you resume.
+- **Inject a clock in tests.** Real time makes tests slow and flaky.
+- **Re-entry restarts timers, retained parents don't.** Decide which you want
+  when you choose `reenter`.
+
+## Related
+
+<Cards>
+  <Card
+    title="Test machines"
+    href="/docs/guides/testing"
+    description="Injected clocks, waitFor and controlled services."
+  />
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="Services follow the same state ownership as timers."
+  />
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="How pending timers are saved and resumed."
+  />
+  <Card
+    title="Machine configuration"
+    href="/docs/reference/machine-config"
+    description="after and the other state node fields."
+  />
+</Cards>

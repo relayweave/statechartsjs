@@ -1,0 +1,24 @@
+name: Feature request
+description: Propose a capability or API change.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Check [docs/capabilities.md](https://github.com/relayweave/statechartsjs/blob/main/docs/capabilities.md) first; some features are intentionally unsupported.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to model or build, and where the current API falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The API or behavior you would like, with a short example if possible.
+      render: ts
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

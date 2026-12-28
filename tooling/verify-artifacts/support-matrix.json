@@ -1,0 +1,6 @@
+{
+  "node": { "runtime": 22, "cli": 24 },
+  "react": { "minimum": "18.0.0" },
+  "queryCore": { "minimum": "5.95.2" },
+  "typescript": { "minimum": "5.5.4" }
+}

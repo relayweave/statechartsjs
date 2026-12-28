@@ -1,0 +1,14 @@
+{
+  "name": "@relayweave/typescript-config",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    "./base.json": "./base.json",
+    "./library.json": "./library.json",
+    "./app.json": "./app.json"
+  },
+  "scripts": {
+    "build": "true",
+    "clean": "true"
+  }
+}

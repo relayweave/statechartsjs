@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# Each job asks for exactly what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    if: github.repository == 'relayweave/statechartsjs'
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Gate: the packed tarballs must install and run in an isolated consumer on
+  # the current and the minimum supported toolchain before anything is staged.
+  verify:
+    name: Verify artifacts
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify-artifacts.yml
+
+  stage:
+    name: Stage on npm
+    needs: [release-please, verify]
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # npm trusts this workflow by its identity, so there is no token to store
+      # or leak. It also signs the provenance that ties each package to this run.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # No dependency cache in release builds.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm exec turbo run build package:check --filter="./packages/*"
+
+      # npm lets this workflow stage a version, never publish one: a maintainer
+      # approves it with two-factor authentication before anyone can install it.
+      # pnpm resolves `workspace:` ranges and stages dependencies first.
+      - run: pnpm stage publish --recursive --filter "./packages/*" --no-git-checks

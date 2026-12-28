@@ -1,0 +1,24 @@
+# Installed by the root prepare script.
+
+pre-commit:
+  commands:
+    format:
+      glob: "*.{js,jsx,ts,tsx,json,jsonc,yaml,yml,md}"
+      run: pnpm exec oxfmt --write {staged_files}
+      stage_fixed: true
+    lint-fix:
+      glob: "*.{js,jsx,ts,tsx}"
+      run: pnpm exec oxlint --fix {staged_files}
+      stage_fixed: true
+
+commit-msg:
+  commands:
+    commitlint:
+      run: pnpm exec commitlint --edit {1}
+
+# CI runs the full build and package validation.
+pre-push:
+  parallel: true
+  commands:
+    verify:
+      run: pnpm run verify:affected

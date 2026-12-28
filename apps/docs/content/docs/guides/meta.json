@@ -1,0 +1,17 @@
+{
+  "title": "Guides",
+  "pages": [
+    "---Write machines---",
+    "typing-machines",
+    "calling-apis",
+    "testing",
+    "---Integrate---",
+    "react",
+    "tanstack-query",
+    "persist-and-resume",
+    "---Review and verify---",
+    "explore-machines",
+    "check-machines",
+    "inspect-execution"
+  ]
+}

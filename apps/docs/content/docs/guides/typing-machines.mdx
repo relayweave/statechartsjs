@@ -1,0 +1,265 @@
+---
+title: Type your machines
+description: Declare context, input, output, events and named implementations once, and let TypeScript check every send, name and replacement.
+---
+
+Use this guide when you want the compiler to reject a wrong event payload, a
+misspelled action name or a replacement service that returns the wrong type. You
+declare the types once in `setup`; the machine, its actors and its snapshots
+infer everything else.
+
+TypeScript types check your code at compile time only. A machine does not
+validate event payloads, input or restored context at runtime. Validate data
+that crosses a boundary (a network response, `localStorage`, a form) before you
+send it. See [context and data](/docs/concepts/context-and-data).
+
+<Steps>
+
+<Step>
+
+### Declare the contract
+
+`setup<Contract>()` takes one type argument. Its optional fields are `context`,
+`events`, `input`, `output` and `emitted`. You then pass the runtime options,
+here the event map, and call `createMachine`.
+
+<include cwd lang="ts" meta='title="checkout.ts"'>
+  snippets/guides/typing-machines.ts#contract
+</include>
+
+- `input` is what `createActor(machine, { input })` must receive. Because the
+  contract declares it, the actor options require it.
+- `output` is the type of `snapshot.output` once the actor reaches a top-level
+  final state. It is `undefined` until then.
+- `emitted` is the union of events the machine publishes with `emit`. Listeners
+  registered with `actor.on` can only name those events.
+- `event()` declares an event without a payload. `payload<T>()` declares the
+  fields that travel with it. `type` is reserved.
+
+</Step>
+
+<Step>
+
+### See what the compiler rejects
+
+Each line below is a real compile error. The snippet marks them with
+`// @ts-expect-error`, and this site's typecheck fails if one stops being an
+error.
+
+<include cwd lang="ts" meta='title="checkout.ts"'>
+  snippets/guides/typing-machines.ts#contract-errors
+</include>
+
+You see messages such as `Type 'number' is not assignable to type 'string'` for
+a wrong field, and `Argument of type '"checkout.refunded"' is not assignable to
+parameter of type '"checkout.paid"'` for an event the machine never emits.
+
+<Callout type="warn">
+  These are compile-time errors only. `actor.send({ type: "PAY" } as never)`
+  compiles, runs, and assigns `undefined` as the total. Do not use a cast to
+  satisfy the compiler for data you did not validate.
+</Callout>
+
+</Step>
+
+<Step>
+
+### Choose an event map or an explicit union
+
+Declare events in one of two ways. They produce machines that accept the same
+messages; pick the one that matches how your app already models events.
+
+<Tabs items={["Event map", "Explicit union"]}>
+<Tab value="Event map">
+
+Put the events in the `setup` options. The runtime also rejects an empty map.
+
+<include cwd lang="ts" meta='title="title-map.ts"'>
+  snippets/guides/typing-machines.ts#event-map
+</include>
+
+</Tab>
+<Tab value="Explicit union">
+
+Put a union in the contract and pass `{}` as the options. Use this when the
+event type already exists elsewhere, for example in a shared package.
+
+<include cwd lang="ts" meta='title="title-union.ts"'>
+  snippets/guides/typing-machines.ts#event-union
+</include>
+
+</Tab>
+</Tabs>
+
+You cannot combine the two: declaring `events` in the contract and an event map
+in the options is a compile error.
+
+</Step>
+
+<Step>
+
+### Register named actions, guards and delays
+
+`extend` registers implementations after the context and events have resolved,
+so every callback receives typed `context` and `event`. States then refer to
+implementations by name, and the compiler checks each name against its own
+registry.
+
+<include cwd lang="ts" meta='title="poller.ts"'>
+  snippets/guides/typing-machines.ts#extend
+</include>
+
+- Actions, guards and delays are separate registries. A guard name is not
+  accepted where an action name belongs, and the second
+  `// @ts-expect-error` below shows it.
+- A misspelled name is a compile error. The message lists the registered names
+  and, for a close match, adds `Did you mean ...?`; see
+  [Read type errors](#read-type-errors).
+- `extend` returns a new setup and leaves the original unchanged, so you can
+  build shared setups and extend them per machine.
+- Reusable actions, guards and delays receive a causal event: your events plus
+  initialization, completion, error and timer events. Narrow on `event.type`
+  before you read an application payload. The
+  [execution model](/docs/concepts/execution-model) explains these events.
+
+</Step>
+
+<Step>
+
+### Swap implementations with `provide`
+
+`machine.provide` returns a new machine with replacement implementations and
+leaves the original untouched. Use it to inject a fake service in a test, or a
+different client per environment. The state graph and event contract do not
+change.
+
+<include cwd lang="ts" meta='title="pricing.ts"'>
+  snippets/guides/typing-machines.ts#provide
+</include>
+
+The replacement is checked against the registered name, input and output:
+
+<include cwd lang="ts" meta='title="pricing.ts"'>
+  snippets/guides/typing-machines.ts#provide-errors
+</include>
+
+The second error is the useful one: a replacement cannot resolve to a different
+type than the service it replaces.
+
+</Step>
+
+<Step>
+
+### Check state paths
+
+`snapshot.matches` takes the dotted path of a declared state, or the object
+form of one. For a machine created with `setup(...).createMachine`, the compiler
+knows every path, so a bare child name, a misspelled state or an event name is a
+compile error rather than a silent `false`. Both snapshots read from an actor and
+snapshots delivered to `subscribe` observers carry the paths, and so does the
+snapshot `useMachine` and `useSelector` return in React.
+
+<include cwd lang="ts" meta='title="lamp.ts"'>
+  snippets/guides/typing-machines.ts#state-paths
+</include>
+
+A machine built with the bare `createMachine` function has no declared state
+tree, so `matches` accepts any string there. It also cannot infer the context
+for callbacks such as `assign` or declare events: pass type arguments
+(`createMachine<Context, Event>(...)`) or use `setup`. A `type: "history"` pseudostate is
+never active, so it is not a valid path: `matches("working.recent")` is a compile
+error for a history state named `recent`.
+
+</Step>
+
+<Step>
+
+### Extract types with `EventFrom`, `ActorFrom` and friends
+
+Pass a machine or an actor to `EventFrom` to get the event union the compiler
+inferred. Use it for props, reducers and test helpers instead of restating the
+union. `ActorInput` and `ActorOutput` do the same for a service.
+
+<include cwd lang="ts" meta='title="derive.ts"'>
+  snippets/guides/typing-machines.ts#event-from
+</include>
+
+`ActorFrom`, `SnapshotFrom`, `ContextFrom` and `StateValueFrom` name the actor,
+snapshot, context and `snapshot.value` types of a machine. Use `SnapshotFrom`,
+not `Snapshot<typeof machine>`: the first type argument of `Snapshot` is the
+context. A snapshot is a union discriminated by `status`, and `snapshot.value`
+follows the state tree, so it is a name, a nested object or one entry per
+parallel region.
+
+<include cwd lang="ts" meta='title="derived.ts"'>
+  snippets/guides/typing-machines.ts#derived-types
+</include>
+
+</Step>
+
+</Steps>
+
+## Read type errors
+
+Every mistake below is a real compile error, marked with `// @ts-expect-error`
+in a tested snippet. The message names the value you wrote and lists what the
+compiler expected; fix it to one of the listed names.
+
+<include cwd lang="ts" meta='title="mistakes.ts"'>
+  snippets/guides/typing-machines-errors.ts#reading-errors
+</include>
+
+- A misspelled target: `Type '"paidd"' is not assignable to type '"cart" | "paid"`
+  followed by the other shapes a transition accepts. The valid targets come first.
+- A misspelled guard: `Type '"canPays"' is not assignable to type '"canPay"`.
+  Actions, including `entry` and `exit`, report the same way:
+  `Type '"notfy"' is not assignable to type '"notify"`.
+- A misspelled event type on `send`: `Type '"PAYY"' is not assignable to type '"CANCEL" | "PAY"'. Did you mean '"PAY"'?`
+- A replacement for something never registered: `provide` reports
+  `UnknownName<"guard", "canPays", "canPay">`: the kind, your name and the
+  registered names.
+
+Long messages end in a line that starts with `Types of property`. Read that line
+first: it points at the field that failed.
+
+## Variations
+
+- **Readonly context.** Callbacks and snapshots see `context` as deeply
+  readonly for plain data: `context.items.push(x)` does not compile. Return a
+  new value from `assign` instead, for example
+  `assign(({ context, event }) => ({ items: [...context.items, event.item] }))`.
+  Class instances, functions and values with methods such as `Date` or `Map`
+  stay as they are.
+- **A machine that needs no input.** Leave `input` out of the contract.
+  `createActor(machine)` then takes no options.
+- **Registered services.** Registering a service in `setup({ actors })` lets the
+  compiler check the `input` you pass and infer the `onDone` output type for
+  `invoke: { src: "name" }`, as the `pricing` machine above shows.
+
+## Troubleshooting
+
+| Symptom                                            | Cause                                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------------------- |
+| `Expected 2 arguments, but got 1` on `createActor` | The contract declares `input`; pass `createActor(machine, { input })`. |
+| A name is rejected although you registered it      | Actions, guards and delays are separate registries; check the kind.    |
+| A wrong payload compiles after a cast and runs     | Types do not validate. Validate the data before you send it.           |
+
+## Related
+
+<Cards>
+  <Card
+    title="Call APIs from a machine"
+    href="/docs/guides/calling-apis"
+    description="Type a service's input and output and handle failures."
+  />
+  <Card
+    title="Test a machine"
+    href="/docs/guides/testing"
+    description="Use provide to replace services with controlled fakes."
+  />
+  <Card
+    title="Core reference"
+    href="/docs/reference/core"
+    description="Every root export, including the types used here."
+  />
+</Cards>

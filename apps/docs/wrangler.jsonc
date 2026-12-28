@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "relayweave-statecharts-docs",
+  "compatibility_date": "2026-12-01",
+  // Static site: every route is prerendered into .output/public by `pnpm build`.
+  "assets": {
+    "directory": ".output/public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+}

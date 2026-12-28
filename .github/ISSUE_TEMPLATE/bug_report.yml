@@ -1,0 +1,50 @@
+name: Bug report
+description: A package behaves differently from its documented contract.
+labels: [bug]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@relayweave/statecharts"
+        - "@relayweave/statecharts-react"
+        - "@relayweave/statecharts-query"
+        - "@relayweave/statecharts-explorer"
+        - "@relayweave/statecharts-cli"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: A minimal machine definition and the events you sent. A link to a repository or sandbox also works.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: The snapshot, output or ordering you expected, and the documented contract it relies on if you know it.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead, including errors and stack traces.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Node 24.11, React 19.2, macOS 15"

@@ -1,0 +1,96 @@
+---
+title: Reference
+description: "The public surface of every Relayweave Statecharts package: exports, signatures, options, errors and file formats."
+---
+
+This section lists what each package exports and what each export accepts, returns and throws. It does not teach. To learn how something behaves, start with [Concepts](/docs/concepts); to get a task done, use a [guide](/docs/guides).
+
+## Package map
+
+| Package                            | Entry points                                                | Peer dependencies          | Reference                                                                                                                                                                                                                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@relayweave/statecharts`          | `.`, `./verification`                                       | none                       | [Core exports](/docs/reference/core), [Machine config](/docs/reference/machine-config), [Actor and snapshot](/docs/reference/actor-and-snapshot), [Graph protocol](/docs/reference/graph-protocol), [Checkpoints](/docs/reference/checkpoints), [Verification](/docs/reference/verification) |
+| `@relayweave/statecharts-react`    | `.`                                                         | `react` 18 or 19           | [React](/docs/reference/react)                                                                                                                                                                                                                                                               |
+| `@relayweave/statecharts-query`    | `.`                                                         | `@tanstack/query-core` 5   | [TanStack Query](/docs/reference/query)                                                                                                                                                                                                                                                      |
+| `@relayweave/statecharts-explorer` | `.`, `./server`, `./ui`, `./ui/styles.css`, `./ui/live.css` | `react` and `react-dom` 19 | [Explorer](/docs/reference/explorer), [Inspector](/docs/reference/inspector)                                                                                                                                                                                                                 |
+| `@relayweave/statecharts-cli`      | `.`, the `statecharts` command                              | none                       | [CLI](/docs/reference/cli)                                                                                                                                                                                                                                                                   |
+
+All packages are ES modules and require Node 22 or later; the CLI requires Node 24. The core package has no runtime dependencies and does not import React, TanStack Query or the explorer. TypeScript 5.5 or later is supported.
+
+## Formats and versions
+
+Three data formats are versioned independently.
+
+| Format                                     | Version | Where                                                            |
+| ------------------------------------------ | ------- | ---------------------------------------------------------------- |
+| Graph (`GraphModel`)                       | 2       | [Graph protocol](/docs/reference/graph-protocol#graphmodel)      |
+| Inspection record (`InspectionEvent`)      | 1       | [Graph protocol](/docs/reference/graph-protocol#inspectionevent) |
+| Checkpoint (`PersistedSnapshot`)           | 1       | [Checkpoints](/docs/reference/checkpoints)                       |
+| Verification report and scenario recording | 1       | [Verification](/docs/reference/verification#verificationreport)  |
+
+A parser rejects a version it does not know rather than guessing. Export a fresh graph or checkpoint after upgrading across a version change.
+
+## Conventions
+
+- **Signatures** are copied from the package types. Type parameters that exist only to drive inference are kept; unexported helper types are described rather than named.
+- **Errors** from validation are `TypeError` instances whose message starts with the path of the offending value: `PATH: DESCRIPTION`. Rows in error tables use `PATH`, `ID`, `NAME` and `KEY` as placeholders for the value in your input.
+- **Reserved names.** Event types, action descriptors and ids that start with `relayweave.` belong to the runtime. Application events cannot use that prefix.
+- **Synchronous callbacks.** Guards, actions, `assign` reducers, context and input factories, delay functions, restore decoders and invariants must return synchronously. Asynchronous work belongs in a [service](/docs/concepts/services-and-effects).
+
+<Cards>
+  <Card
+    title="Core exports"
+    href="/docs/reference/core"
+    description="createMachine, setup, createActor, assign, services, waitFor and pure transitions."
+  />
+  <Card
+    title="Machine config"
+    href="/docs/reference/machine-config"
+    description="Every state, transition and invocation field the compiler accepts or rejects."
+  />
+  <Card
+    title="Actor and snapshot"
+    href="/docs/reference/actor-and-snapshot"
+    description="Actor methods, options, snapshot fields, statuses and errors."
+  />
+  <Card
+    title="Verification"
+    href="/docs/reference/verification"
+    description="checkMachine, defineCheck, scenarios, service cases and reports."
+  />
+  <Card
+    title="Graph protocol"
+    href="/docs/reference/graph-protocol"
+    description="GraphModel version 2 and the inspection records an actor emits."
+  />
+  <Card
+    title="Checkpoints"
+    href="/docs/reference/checkpoints"
+    description="The persisted snapshot format, restore options and restore errors."
+  />
+  <Card
+    title="React"
+    href="/docs/reference/react"
+    description="useActorRef, useSelector and useMachine."
+  />
+  <Card
+    title="TanStack Query"
+    href="/docs/reference/query"
+    description="fromQuery, fromQueryObserver and fromMutation."
+  />
+  <Card
+    title="Explorer"
+    href="/docs/reference/explorer"
+    description="Analysis, project assembly, server and UI exports."
+  />
+  <Card
+    title="Inspector"
+    href="/docs/reference/inspector"
+    description="The live actor inspector, inspection recorder and graph canvas."
+  />
+  <Card
+    title="CLI"
+    href="/docs/reference/cli"
+    description="statecharts check and visualize, flags, configuration and exit codes."
+  />
+</Cards>

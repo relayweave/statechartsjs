@@ -1,0 +1,220 @@
+---
+title: Explore machines in the browser
+description: Run statecharts visualize to review a machine's representative routes, disruptions, scenarios and transition coverage next to its source.
+---
+
+import { applicationMachine as machine } from "@snippets/guides/explore-machines"
+
+Use the explorer when you want to review what a machine can do: where it
+starts, a representative route to each way it ends, which conditions those
+routes depend on and which transitions a recorded scenario actually takes. It
+reads your files. It never edits a machine, sends events to a running actor or
+replays effects.
+
+<MachineDiagram machine={machine} />
+
+## Try it here
+
+This is the explorer itself, running in your browser over the machines in these
+docs and their recorded scenarios. Pick a route on the right, press play on a
+scenario to watch it travel the graph, or choose **Explore** to walk each
+representative route. Open **Code** to read the machine's source beside the
+graph. `Ctrl+K` (`⌘K` on macOS) searches the machines.
+
+<ExplorerFrame machine="review" />
+
+<Steps>
+
+<Step>
+
+### Install the CLI
+
+```npm
+npm install -D @relayweave/statecharts-cli
+```
+
+The CLI needs Node 24 or later and loads your TypeScript with `tsx`.
+
+</Step>
+
+<Step>
+
+### Export machines from `*.machine.ts` files
+
+The explorer scans below `src` for files ending in `.machine.ts` and lists
+every exported machine. A file may export several.
+
+<include cwd lang="ts" meta='title="src/application.machine.ts"'>
+  snippets/guides/explore-machines.ts#machine
+</include>
+
+Nothing about the machine is special. Any machine exported from a file with
+this name appears in the catalogue.
+
+</Step>
+
+<Step>
+
+### Record scenarios in `*.scenarios.ts` files
+
+A scenario is an explicit, typed list of steps. The explorer records each one by
+replaying the steps on the real runtime with controlled services, then plays the
+recording back. Default-export one scenario or a non-empty array, and import
+the machine from its module so the explorer can match them by identity.
+
+<include cwd lang="ts" meta='title="src/application.scenarios.ts"'>
+  snippets/guides/explore-machines.ts#scenarios
+</include>
+
+- `serviceCases` declares the outcomes a service may have in this scenario.
+  Recording replaces the real service with them, so `submitApplication` never
+  runs. The receipt in the recording is the declared `"r-1"`, not the one the
+  real function would build.
+- `{ type: "resolve", service: 0, outcome: 0 }` settles the first service
+  invocation with the first `resolve` example. Invocations are numbered from
+  zero in the order they start, and a repeated invocation of the same service
+  gets the next number. That is why the retry scenario resolves `service: 1`.
+- If a step cannot be applied, for example resolving a service that is not
+  running, the recording's status is `"failed"` with a message. It does not
+  throw.
+- Recording also suppresses imperative actions.
+
+</Step>
+
+<Step>
+
+### Start the explorer
+
+```sh
+npx statecharts visualize
+```
+
+It prints a loopback URL, opens your browser and rescans when you save a
+machine or scenario file, printing `Explorer rescanned N machines` to the
+terminal each time. Where no browser can be opened (a container, an SSH
+session) it says so and keeps serving: open the printed URL yourself, or pass
+`--no-open` to skip the attempt. These flags change what it does, and
+`--flag=value` works as well as `--flag value`:
+
+| Flag         | Effect                                          |
+| ------------ | ----------------------------------------------- |
+| `--root DIR` | Directory to scan instead of `src`              |
+| `--port N`   | Listen on port `N` (0 to 65535) instead of auto |
+| `--no-open`  | Print the URL without opening a browser         |
+| `--no-watch` | Do not rescan when files change                 |
+
+`Ctrl+C` stops the server. If the port is taken, pass `--port 0` to pick a free
+one. A scan root that does not exist, or is not a directory, is an error at
+startup; `npx statecharts visualize --help` lists every flag.
+
+</Step>
+
+<Step>
+
+### Configure with `statecharts.config.json`
+
+Put this file in the directory where you run the command. Unknown keys and
+invalid values are rejected.
+
+```json
+{
+  "root": "./src",
+  "disruptionEvents": ["RESET"],
+  "endings": { "accepted": "success" },
+  "editor": ["code", "--goto", "{file}:{line}"]
+}
+```
+
+| Key                | Meaning                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `root`             | Directory to scan. The `--root` flag overrides it.                                        |
+| `disruptionEvents` | Exact event types to treat as disruptions, in addition to error transitions.              |
+| `endings`          | Final-state ids or keys mapped to `success`, `failure` or `neutral`, overriding defaults. |
+| `editor`           | Command as an argument list with `{file}` and `{line}`; run without a shell.              |
+
+Without `editor`, **Open file** uses a `vscode://file/…` link. If the `editor`
+command cannot be started, the page shows the error. If you save an invalid
+config while the explorer runs, the page says the config is invalid and shows
+the message; saving a valid file brings the catalogue back without a restart.
+
+</Step>
+
+</Steps>
+
+## What you see
+
+- **Catalogue.** Machines grouped by folder with scenario counts. An amber dot
+  marks a machine without scenarios and a red dot a file that failed to load.
+- **Graph.** The compiled graph with hierarchy, parallel regions, history and
+  labelled transitions. Disruptions are orange; detours are dashed.
+- **Paths.** One card per _representative_ route: the shortest route to each
+  ending, plus the shortest route through each single disruption. It is not a
+  list of every possible path, so a branch can be missing from it. Routes are
+  named by how they end, such as "Reach cancelled" or "Recover after RESET";
+  "Happy path" appears only when the machine has a single success ending. Each card
+  shows its conditions and whether it is **covered**, meaning a recorded
+  scenario takes every one of its transitions. A machine that cannot reach an
+  ending has no routes, and says so.
+- **Scenarios.** Every recorded scenario, whether or not a route exists, with a
+  play button, and **transition coverage**: how many of the graph's transitions
+  some recorded scenario takes. Transitions no scenario takes are listed and
+  drawn dashed in amber while the tab is open, so a branch left out of the routes can still be
+  reviewed.
+- **Scenario playback.** A token follows the recorded trace. Playback reads the
+  recording; it never calls the machine. An event that no transition handled
+  (a typo, or an event sent in the wrong state) is flagged **Ignored** in the
+  scenario's row and on the step marker, because it changed nothing.
+- **Explore.** Walks each representative route and marks states and transitions
+  that none of them passes through.
+- **Code.** The machine's source file with line numbers and syntax colour,
+  scrolled to its definition. Selecting a state, or a transition in a state's
+  "Can go to" list, marks the lines that declare it, when they can be found in
+  the file. The button appears only when the source can provide the file; the
+  CLI does.
+
+## What "not covered" does not mean
+
+Routes come from the graph's structure. The analysis does not run guards,
+actions or service code, so a guard on a route is a condition to review, not
+proof the route can happen. A route is one shortest example per ending and per
+disruption, so "no route uses this transition" does not mean the transition is
+unused: use the transition coverage in the Scenarios tab for that question.
+**Not covered** means no recorded scenario takes every transition of that
+route. It does not mean the route is broken or unreachable. Likewise an amber
+state in Explore means no representative route needs it, not that nothing can
+reach it. The explorer also has no event injection: to try a route you write a
+scenario and read the recording.
+
+A guard written inline, as an arrow function in the machine, has no name of its
+own. Route conditions show it as `inline on EVENT` and transition labels as
+`[inline]`; give a guard a name in `setup` to see it by name.
+
+By default an ending counts as a success if some route reaches it without a
+disruption, and as a failure otherwise. Set `endings` to override that.
+
+## Run it only on files you trust
+
+Machine and scenario files are executable TypeScript and their top-level code
+runs when the explorer loads them. The server listens on `127.0.0.1` only and
+rejects foreign hosts and cross-origin posts, but that is not an authorization
+boundary against other local processes.
+
+## Next
+
+<Cards>
+  <Card
+    title="Check machines"
+    href="/docs/guides/check-machines"
+    description="Turn a requirement into a bounded check that runs in CI."
+  />
+  <Card
+    title="Verification"
+    href="/docs/concepts/verification"
+    description="What scenarios and checks show and what they do not."
+  />
+  <Card
+    title="Explorer reference"
+    href="/docs/reference/explorer"
+    description="Entry points, the route analysis and the source view."
+  />
+</Cards>

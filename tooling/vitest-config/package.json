@@ -1,0 +1,19 @@
+{
+  "name": "@relayweave/vitest-config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./base": {
+      "types": "./base.ts",
+      "default": "./base.ts"
+    },
+    "./dom": {
+      "types": "./dom.ts",
+      "default": "./dom.ts"
+    }
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

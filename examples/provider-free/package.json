@@ -1,0 +1,21 @@
+{
+  "name": "@relayweave/provider-free-example",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@relayweave/statecharts": "workspace:*"
+  },
+  "devDependencies": {
+    "@relayweave/typescript-config": "workspace:*",
+    "@relayweave/vitest-config": "workspace:*",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16"
+  }
+}

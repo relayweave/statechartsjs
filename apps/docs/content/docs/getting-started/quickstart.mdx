@@ -1,0 +1,177 @@
+---
+title: Quickstart
+description: Define a machine, run it as an actor, and watch it change state.
+---
+
+import { reviewMachine } from "@snippets/getting-started/quickstart/review"
+
+In five minutes you'll define a small review workflow, run it, and see why a
+statechart rejects events the current state can't handle. You need a project
+with the [core package installed](/docs/getting-started/installation) and `tsx`
+to run the files. The installation page creates one in a minute. Both files
+below are complete: save them side by side and run the second.
+
+## Try it first
+
+This is the machine you're about to write, running in your browser. Notice that
+**SUBMIT** stays disabled until **EDIT** gives the draft a title.
+
+<MachineDemo
+  machine={reviewMachine}
+  events={[
+    { type: "EDIT", title: "Statecharts 101" },
+    { type: "SUBMIT" },
+    { type: "APPROVE" },
+    { type: "REJECT" },
+  ]}
+/>
+
+<Steps>
+
+<Step>
+
+### Define the machine
+
+A machine declares every state the workflow can be in and which events move it
+between them. `setup` declares the context type and the events with their
+payloads; `createMachine` declares the states.
+
+<include cwd lang="ts" meta='title="review.ts"'>
+  snippets/getting-started/quickstart/review.ts
+</include>
+
+- `drafting` handles `EDIT` without leaving the state: the transition has no
+  `target`, only an action that updates context.
+- `SUBMIT` has a **guard**. When it returns `false`, the event is ignored and
+  the machine stays in `drafting`.
+- `published` is a **final** state. Reaching it completes the actor.
+
+<Callout type="info" title="A mistyped target is a compile error">
+  `setup(...).createMachine` checks targets against your state names, so a
+  mistyped target fails when you compile instead of when the machine runs. The
+  message starts with the names that were expected, so read the start of it.
+  Here a machine with states `a` and `b` receives the target `"bb"`:
+
+<include cwd lang="ts" meta='title="typo.ts"'>
+  snippets/getting-started/quickstart/typo.ts
+</include>
+
+```text title="tsc output"
+typo.ts(7,16): error TS2322: Type '"bb"' is not assignable to type '"a" | "b" | readonly (…
+```
+
+The rest of the line is a long description of the transition type. The valid
+names are `"a" | "b"`.
+
+</Callout>
+
+</Step>
+
+<Step>
+
+### Run it as an actor
+
+A machine is a definition. An **actor** is one running instance with its own
+context. Create it, subscribe, then `start()`. Creating the actor only computes
+its initial snapshot; `start()` runs its actions, services and timers and
+delivers that snapshot to your subscriber.
+
+<include cwd lang="ts" meta='title="run.ts"'>
+  snippets/getting-started/quickstart/run.ts
+</include>
+
+```sh
+npx tsx run.ts
+```
+
+```text title="Output of run.ts"
+drafting
+drafting
+inReview
+published
+true done
+```
+
+Your subscriber receives one
+**[settled snapshot](/docs/concepts/execution-model#settled-snapshots)** after
+every event that changes something: the snapshot that exists once the event and
+everything it caused, such as actions and raised events, has finished. The
+rejected `SUBMIT` changes nothing, so the subscriber is not called and the
+snapshot object stays the same. `"drafting"` prints twice before the review
+moves on: once for `start()` and once for `EDIT`, which updates the title.
+
+</Step>
+
+<Step>
+
+### Ask the snapshot, not your own flags
+
+The snapshot is the single answer to "where are we?":
+
+| Call                               | Answers                                                                            |
+| ---------------------------------- | ---------------------------------------------------------------------------------- |
+| `snapshot.value`                   | The active state, `"inReview"`                                                     |
+| `snapshot.matches("inReview")`     | Whether a state is active                                                          |
+| `snapshot.can({ type: "SUBMIT" })` | Whether an event would be handled right now                                        |
+| `snapshot.context`                 | The data the machine owns, read-only                                               |
+| `snapshot.status`                  | `"active"`, `"done"`, `"stopped"` or `"error"`                                     |
+| `snapshot.error`                   | What was thrown when `status` is `"error"`, see [below](#when-it-stops-responding) |
+
+The live demo above enables its buttons with `snapshot.can`, the same check
+you'd use to disable a button in your own UI.
+
+</Step>
+
+</Steps>
+
+## When it stops responding
+
+If `send` seems to do nothing, check `snapshot.status`. A guard, assignment or
+action that throws puts the actor in the `"error"` status. It keeps the last
+committed state, ignores every later event, and cannot restart.
+
+<include cwd lang="ts" meta='title="wallet.ts"'>
+  snippets/getting-started/quickstart/stopped.ts
+</include>
+
+```text title="Output of wallet.ts"
+error
+amount must not be negative
+```
+
+`snapshot.error` is the value that was thrown. When no subscriber has an
+`error` callback, the runtime also reports the failure to the host: it calls
+`reportError` in a browser and `console.error` elsewhere. Run in Node, the
+report starts with the machine id and the definition path of the failing action:
+
+```text title="Reported to console.error"
+UnhandledActorError: Actor "wallet" entered the error state at machine.states.open.on.WITHDRAW.actions: amount must not be negative. Subscribe with an error callback to handle failures, or read snapshot.error.
+```
+
+Mutating `context` inside an
+action is a common cause, because context is read-only: return the change from
+`assign` instead. The [execution model](/docs/concepts/execution-model#failures)
+lists everything an error does and does not undo.
+
+## See the whole machine
+
+The demo above runs one session at a time. The explorer shows the whole machine:
+a representative route to `published`, the guard it depends on, which
+transitions recorded scenarios cover, and those scenarios replayed on the graph.
+[Open the review machine in the explorer](/explorer?machine=review) or read
+[Explore machines in the browser](/docs/guides/explore-machines).
+
+## Next
+
+<Cards>
+  <Card
+    title="Build a React app"
+    href="/docs/getting-started/first-app"
+    description="Add a service that saves the draft and drive it from React."
+  />
+  <Card
+    title="States, events and transitions"
+    href="/docs/concepts/states-and-transitions"
+    description="The model behind what you just wrote."
+  />
+</Cards>

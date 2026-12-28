@@ -1,0 +1,161 @@
+---
+title: Call an API from a machine
+description: Run a request as a service with a typed input, an AbortSignal, and explicit success, failure and retry states.
+---
+
+import { demoProfile } from "@snippets/guides/calling-apis"
+
+Use this guide when a state needs data from a server, or must send a command to
+one. You wrap the request in a **service** (`fromPromise`), invoke it from the
+state that waits for it, and model success, failure and retry as states. The
+runtime then owns cancellation: leaving the state aborts the request's signal and
+ignores any result that arrives late.
+
+Try the finished machine. The first request fails, and the machine retries after
+a delay.
+
+<MachineDemo
+  machine={demoProfile}
+  events={[{ type: "LOAD", id: "u-1" }, { type: "CANCEL" }, { type: "RETRY" }]}
+/>
+
+<Steps>
+
+<Step>
+
+### Put the network behind a small interface
+
+The machine should know one interface, not `fetch`. Accept an `AbortSignal` in
+every method so the runtime can cancel the request. The client below passes the
+signal to `fetch` and turns a non-2xx response into an error, because `fetch`
+does not reject on HTTP failures.
+
+<include cwd lang="ts" meta='title="client.ts"'>
+  snippets/guides/calling-apis.ts#client
+</include>
+
+Taking `fetchImpl` as a parameter lets a test hand the client a fake without any
+network. The cast on `response.json()` is an assumption, not a check: validate
+the body before you trust it. See [context and data](/docs/concepts/context-and-data).
+
+</Step>
+
+<Step>
+
+### Register the service and invoke it
+
+`fromPromise<Output, Input>` types the request. The resolver receives
+`{ input, signal }`. Register it under a name in `setup({ actors })`, and the
+compiler checks the `input` you pass in `invoke` and types `event.output` in
+`onDone`. Invoke it from the state that waits for the result.
+
+<include cwd lang="ts" meta='title="profile-machine.ts"'>
+  snippets/guides/calling-apis.ts#machine
+</include>
+
+Read the machine in three parts:
+
+- `loading` invokes `loadProfile`. `input` is computed from context when the
+  state is entered. `onDone` stores `event.output` and moves to `loaded`;
+  `onError` stores the message and moves to `failed`.
+- `failed` is a state, not a flag. `RETRY` leaves it by hand. The `backoff`
+  delay is computed from the attempt count, and its guard stops the automatic
+  retries after `maxAttempts`, so the machine then waits for `RETRY`.
+- Retry policy lives in the machine, where you can read and test it. Nothing in
+  the runtime retries on its own.
+
+</Step>
+
+<Step>
+
+### Cancel by leaving the state
+
+Cancelling needs no code in the service. When the machine leaves `loading`, for
+any reason, the runtime aborts the signal it gave to `loadProfile`. Stopping the
+actor does the same.
+
+<Mermaid
+  chart={`sequenceDiagram
+  participant M as Machine
+  participant S as loadProfile
+  participant A as Server
+  M->>S: enter loading (input, signal)
+  S->>A: fetch(url, { signal })
+  M->>M: CANCEL, state becomes idle
+  M-->>S: signal aborts
+  S--xA: request abandoned by the client
+  A-->>S: response arrives anyway
+  S-->>M: late result is ignored`}
+/>
+
+<Callout type="warn">
+  Cancellation is cooperative and never a rollback. Aborting stops your client
+  from waiting; the server may already have processed the request. For writes,
+  send an idempotency key so a retry cannot apply the command twice.
+</Callout>
+
+An abort rejection that arrives after the machine has left `loading` does not
+reach `onError`, so a cancelled request never flips the machine into `failed`.
+
+</Step>
+
+<Step>
+
+### Test it without a network
+
+Because the machine takes the client as an argument, a test passes a controlled
+fake: a client whose promises the test settles by hand, plus an injected `Clock`
+for the retry timer. See [Test a machine](/docs/guides/testing) for the
+techniques.
+
+</Step>
+
+</Steps>
+
+## Why not an async action?
+
+An action is synchronous. It cannot be cancelled, and its result cannot be
+ignored once the state has moved on. The runtime therefore diagnoses a
+promise-returning action instead of treating it as owned work:
+
+<include cwd lang="ts" meta='title="async-action.ts"'>
+  snippets/guides/calling-apis.ts#async-action
+</include>
+
+Sending `SAVE` puts the actor in the `"error"` status with a `TypeError` that
+tells you to use an invoked `fromPromise` or `fromCallback`. A service gives the
+request an owner: a state that starts it, aborts it, and decides what its result
+means.
+
+## Variations
+
+- **Read-through caching.** To reuse a query cache instead of calling the API
+  directly, see [Use TanStack Query](/docs/guides/tanstack-query).
+- **Streams and subscriptions.** Use `fromCallback` for a source that sends many
+  events, such as a socket. See
+  [services and effects](/docs/concepts/services-and-effects).
+- **Surviving a reload.** Pending work does not resume by itself. See
+  [persist and resume](/docs/guides/persist-and-resume).
+
+## Troubleshooting
+
+| Symptom                                      | Cause and fix                                                                       |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `onError` never runs on a 404                | `fetch` resolves on HTTP errors. Check `response.ok` and throw, as the client does. |
+| A cancelled request still changes the server | Abort is cooperative. Make the server operation idempotent.                         |
+| The actor is in the `"error"` status         | An action returned a promise. Move that work into a service.                        |
+
+## Related
+
+<Cards>
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="Why services own cancellation and late results."
+  />
+  <Card
+    title="Test a machine"
+    href="/docs/guides/testing"
+    description="Controlled promises, injected clocks and waitFor."
+  />
+</Cards>

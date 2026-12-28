@@ -1,0 +1,125 @@
+---
+title: Examples
+description: Four runnable projects in the repository, what each demonstrates, and how to run them.
+---
+
+The examples live in the
+[repository](https://github.com/relayweave/statechartsjs). Clone it,
+then run commands from the repository root. Development needs Node 24 or newer
+and pnpm 11.9.0. Build once before running any example:
+
+```sh
+pnpm install
+pnpm run build
+```
+
+None of them needs an account, API key or external service.
+
+| Example                         | Kind                              | Shows                                                      |
+| ------------------------------- | --------------------------------- | ---------------------------------------------------------- |
+| [Workbench](#workbench)         | Browser app                       | The explorer, live inspection, history, checkpoints        |
+| [Taskdesk](#taskdesk)           | Full app: React, Hono API, SQLite | A real save flow with recovery after a reload              |
+| [Services](#services)           | Node script                       | TanStack Query services, HTTP cancellation, resume, checks |
+| [Provider-free](#provider-free) | Node script                       | The smallest consumer: the core package and nothing else   |
+
+## Workbench
+
+[`apps/workbench`](https://github.com/relayweave/statechartsjs/tree/main/apps/workbench)
+is a local React and Vite app. It opens the read-only explorer on example
+machines and keeps interactive tooling in **Live session**.
+
+```sh
+pnpm --filter @relayweave/workbench dev
+```
+
+Open the loopback URL Vite prints, normally `http://127.0.0.1:5173`. The live
+session is at `#/live`.
+
+It demonstrates:
+
+- the [explorer](/docs/guides/explore-machines): declared paths, disruptions
+  and recorded scenarios on `*.machine.ts` and `*.scenarios.ts` files;
+- [live inspection](/docs/guides/inspect-execution): guard results and
+  transition decisions from the actual runtime, event injection with
+  validation, and read-only history;
+- [checkpoints](/docs/concepts/persistence): export and restore of the live
+  actor, with explicit approval for pending work;
+- [bounded verification](/docs/concepts/verification) reports from
+  `statecharts check --json`.
+
+Save effects in the live session write to browser `localStorage`. The sandbox
+replaces services with deterministic simulations that never write.
+
+## Taskdesk
+
+[`apps/taskdesk`](https://github.com/relayweave/statechartsjs/tree/main/apps/taskdesk)
+is a single-user task manager: React and Vite on the front, a Hono API and
+SQLite on the back. It is local and unauthenticated; do not expose it publicly.
+
+```sh
+pnpm exec turbo run build --filter=@relayweave/taskdesk...
+pnpm --filter @relayweave/taskdesk start
+```
+
+Open `http://127.0.0.1:5360`. For frontend hot reload and an API watcher, run
+`pnpm --filter @relayweave/taskdesk dev` and open `http://127.0.0.1:5361`.
+
+It demonstrates:
+
+- one machine owning loading, ready, saving and error states, with navigation
+  and search handled as [targetless transitions](/docs/concepts/states-and-transitions)
+  that do not restart a pending write;
+- a second submission while saving forbidden by the machine;
+- React using [`useActorRef` and `useSelector`](/docs/guides/react);
+- [persist and resume](/docs/guides/persist-and-resume): a checkpoint saved
+  per tab, validated on reload, and replayed with the same operation ID after
+  the app asks the server whether the write already happened.
+
+Cancelling a request in Taskdesk is not a server rollback. The database is the
+source of truth.
+
+## Services
+
+[`examples/services`](https://github.com/relayweave/statechartsjs/tree/main/examples/services)
+runs a review, save, error and retry machine in Node, with TanStack Query
+behind the services.
+
+```sh
+pnpm --filter @relayweave/services-example start
+```
+
+It demonstrates:
+
+- [`fromQuery` and `fromMutation`](/docs/guides/tanstack-query) on an
+  application-owned `QueryClient`;
+- an HTTP pilot against a loopback server: a transient 503, retry, a
+  checkpoint taken after the commit but before acknowledgement, and reconciliation
+  before an approved resume;
+- [typed events](/docs/guides/typing-machines) declared once with `setup` and
+  shared with the pilot and the check file;
+- [`waitFor`](/docs/concepts/machines-and-actors) on actor snapshots;
+- a [`.check.ts` file](/docs/guides/check-machines), run with
+  `pnpm run check:statecharts` from the repository root.
+
+The script prints a short labelled report: the review flow's receipts, then one
+block per provider listing what the HTTP pilot observed, such as the states it
+passed through, the request and commit counts, and the receipt.
+
+The pilot's backend is an in-process map. It shows the client side of
+idempotency, not a production API.
+
+## Provider-free
+
+[`examples/provider-free`](https://github.com/relayweave/statechartsjs/tree/main/examples/provider-free)
+is the smallest consumer. Its only runtime dependency is
+`@relayweave/statecharts`: no React, Query, network or environment variables.
+
+```sh
+pnpm --filter @relayweave/provider-free-example start
+```
+
+It prints each settled snapshot as one line: state, title and receipt. It
+demonstrates a form, review, save, error and retry flow where the
+application injects a typed, abortable save function into the machine, the same
+shape as the [React tutorial](/docs/getting-started/first-app). The Services
+example swaps that function for a Query-backed one without changing the machine.

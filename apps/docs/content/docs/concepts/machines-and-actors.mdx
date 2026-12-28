@@ -1,0 +1,209 @@
+---
+title: Machines and actors
+description: The difference between a machine definition and a running actor, and how snapshots, subscriptions, waitFor and emitted events report what the actor does.
+---
+
+import { batchMachine } from "@snippets/concepts/machines-and-actors"
+
+A **machine** is an inert definition. An **actor** is one running copy of it
+with its own context. You send events to the actor, and it reports what it
+did through **snapshots**, **subscriptions** and **emitted events**. This page
+covers the actor's lifecycle and each of those channels.
+
+## Machine and actor
+
+`createMachine` (or `setup(...).createMachine`) validates your definition and
+returns a machine. Creating a machine runs nothing. You can create any number of
+actors from one machine, and they share no state.
+
+<include cwd lang="ts" meta='title="batch.ts"'>
+  snippets/concepts/machines-and-actors.ts#machine
+</include>
+
+<MachineDemo
+  machine={batchMachine}
+  events={[{ type: "ADD", item: "apple" }, { type: "COMMIT" }]}
+/>
+
+`createActor(machine, options)` takes these options. To resume a checkpoint use
+`restoreActor(machine, { snapshot, restore, ... })`, which takes the same
+options except `input`:
+
+| Option                | Purpose                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `input`               | Data for the machine's [context factory](/docs/concepts/context-and-data)           |
+| `clock`               | The clock that [delayed transitions](/docs/concepts/time-and-delays) use            |
+| `inspect`             | A callback that receives [execution records](/docs/concepts/inspection)             |
+| `effects: false`      | Run guards and assignments only: no actions, services or timers                     |
+| `reportError`         | Receives a [failure no subscriber handled](/docs/concepts/execution-model#failures) |
+| `snapshot`, `restore` | `restoreActor` only: resume from a [checkpoint](/docs/concepts/persistence)         |
+
+## Lifecycle
+
+Creating an actor runs the pure part of execution and nothing else. The initial
+states are chosen, the context factory runs and entry assignments are applied,
+so `getSnapshot()` already has an initial snapshot. It does not run entry
+actions, start services or start timers. Those imperative effects happen when
+you call `start()`.
+
+<include cwd lang="ts" meta='title="lifecycle.ts"'>
+  snippets/concepts/machines-and-actors.ts#lifecycle
+</include>
+
+- Before `start()`, `send` queues the event. Queued events are delivered in
+  order right after the initial effects run, so `snapshot.can(event)` before
+  start is truthful. If the actor is stopped before it starts, or completes
+  while starting, the queued events are discarded.
+- `start()` runs the initial effects, then delivers the initial snapshot to
+  subscribers. Calling it again does nothing.
+- `stop()` releases the services and timers the active states own, delivers a
+  snapshot with `status: "stopped"` and completes subscribers.
+- After `stop()`, `send` ignores events and `start()` does nothing. A stopped
+  actor never runs again. Create a new actor, or restore a checkpoint into one.
+
+An actor also ends on its own. Reaching a top-level final state completes it,
+and a failed action ends it with an error.
+
+| `snapshot.status` | Meaning                                                                                                            | Extra fields               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------- |
+| `"active"`        | Created or running; accepts events once started                                                                    |                            |
+| `"done"`          | The machine completed by reaching a final state                                                                    | `output`, when you set one |
+| `"stopped"`       | You called `stop()`                                                                                                |                            |
+| `"error"`         | An action or guard threw, or the machine could not settle; see [failures](/docs/concepts/execution-model#failures) | `error`                    |
+
+A `done`, `stopped` or `error` actor ignores every further event. `output`
+exists only on a `done` snapshot: a stopped actor has none.
+
+## Snapshots
+
+`actor.getSnapshot()` returns the current snapshot, synchronously. A snapshot is
+a frozen object with the machine's whole answer to "where are we?":
+
+- `value`, `matches(...)` and `active` describe the active states.
+- `context` is the data the machine owns.
+- `status`, `output` and `error` describe the actor.
+- `can(event)` previews whether an event would be handled. See
+  [states and transitions](/docs/concepts/states-and-transitions#guards).
+
+A new snapshot object replaces the old one after every processed event that
+changes something observable. A snapshot never changes after it is published,
+and its context, `value` and `tags` are frozen, so you can keep one as a record
+of what the actor looked like at that moment. The plain objects and arrays in a
+context are shared between snapshots when an event does not touch them, and
+snapshots in the same active configuration share `value`, `active`, `tags` and
+`matches`.
+
+<Callout type="info">
+  An event that changes nothing observable keeps the current snapshot:
+  `getSnapshot()` returns the same object and subscribers are not notified. A
+  rejected guard, an unknown event, a forbidden handler or a targetless
+  transition without assignment publishes nothing, though its actions still run.
+  A new snapshot object therefore means something changed. Nothing observable
+  means the same context object, active states, history, completed states,
+  status, output and error, and no service or timer started or stopped.
+</Callout>
+
+## Subscribing
+
+`actor.subscribe(observer)` registers a function, or an object with `next`,
+`error` and `complete`, and returns a subscription you can `unsubscribe()`.
+What it receives depends on when you subscribe:
+
+| When you subscribe         | You receive                                                             |
+| -------------------------- | ----------------------------------------------------------------------- |
+| Before `start()`           | Nothing until `start()`, then the initial snapshot                      |
+| While the actor is running | The current snapshot immediately, then one snapshot per processed event |
+| After the actor is done    | The final snapshot, then `complete`                                     |
+| After `stop()`             | The stopped snapshot, then `complete`                                   |
+| After the actor failed     | The error snapshot, then `error` with the failure                       |
+
+A running actor ends the same way for subscribers who were already there: the
+last `next`, then `complete` or `error`. Subscribing to an ended actor never
+revives it.
+
+If a subscriber throws, the actor keeps running. Other subscribers still get
+their snapshot, and the exception is rethrown in a microtask, so your host
+reports it like any uncaught error.
+
+## Waiting for a snapshot
+
+`waitFor(actor, predicate, options)` returns a promise for the first snapshot
+that satisfies the predicate. It is the way to write `await` over a machine in
+tests and in server code.
+
+<include cwd lang="ts" meta='title="wait.ts"'>
+  snippets/concepts/machines-and-actors.ts#waitFor
+</include>
+
+- It checks the current snapshot first, so it resolves immediately if the actor
+  is already there. It works on an actor that has not started.
+- It observes only. It never starts or stops the actor, so `waitFor` on a
+  never-started actor waits until timeout.
+- If the actor ends without a match, the promise rejects. A snapshot that
+  matches wins over a terminal status: waiting for `done` resolves when the
+  actor completes. An actor error rejects with the actor's own error.
+- `timeout` is in milliseconds and defaults to no timeout. Pass `clock` to
+  measure it on a clock you control. `signal` cancels the wait, rejects with
+  `signal.reason` and leaves the actor alone.
+- A predicate that throws rejects the wait. It does not fail the actor.
+
+## Emitted events
+
+Snapshots describe state. An **emitted event** tells the outside world that
+something happened, without becoming state. Declare the emitted types in
+`setup`, produce them with the `emit` action, and receive them with
+`actor.on(type, listener)`. The `batchMachine` above emits `itemAdded`.
+
+<include cwd lang="ts" meta='title="emit.ts"'>
+  snippets/concepts/machines-and-actors.ts#emit
+</include>
+
+Emitted events are separate from snapshot subscriptions: you can use either
+without the other. A listener sees only events emitted after it subscribes, and
+`unsubscribe()` removes it.
+
+An emitted event reaches listeners while the step that produced it is still
+running, before subscribers receive that step's snapshot. Inside a listener,
+`actor.getSnapshot()` still returns the previous snapshot. Read the event's
+payload, not the snapshot, to find out what changed.
+
+## What this means for you
+
+- A subscriber always gets the current snapshot but never earlier ones.
+  Subscribe before `start()` to see every snapshot, including the initial one.
+- Events sent before `start()` are queued and delivered in order once the actor
+  starts. Sends after it stopped, completed or failed are ignored without an
+  error.
+- Call `stop()` when the actor's owner goes away: `stop()` is what releases its
+  services and timers. The [React guide](/docs/guides/react) covers who owns an
+  actor in a component.
+- A new snapshot object means something observable changed, so subscribers
+  and `useMachine` hear only about real changes. Still select the values you
+  need when you want to react to part of a snapshot.
+- Use emitted events for notifications such as toasts, analytics or logging.
+  Keep anything the machine must remember in context.
+
+## Learn more
+
+<Cards>
+  <Card
+    title="Context and data"
+    href="/docs/concepts/context-and-data"
+    description="What the machine owns, and how it changes."
+  />
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="When snapshots are published and what happens when an action fails."
+  />
+  <Card
+    title="Actor and snapshot reference"
+    href="/docs/reference/actor-and-snapshot"
+    description="Every actor method, option and snapshot field."
+  />
+  <Card
+    title="Testing guide"
+    href="/docs/guides/testing"
+    description="Use waitFor and injected clocks in tests."
+  />
+</Cards>

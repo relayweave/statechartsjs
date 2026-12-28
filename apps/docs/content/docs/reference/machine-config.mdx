@@ -1,0 +1,275 @@
+---
+title: Machine config
+description: Every field a state node, transition, invocation and machine root accepts, and every configuration the compiler rejects.
+---
+
+`createMachine(config)` and `setup(...).createMachine(config)` accept one configuration object. The root of that object is a state node with three extra fields. The compiler rejects any field not listed on this page with `PATH.FIELD: unsupported field`.
+
+```ts
+import type {
+  MachineConfig,
+  StateConfig,
+  TransitionConfig,
+  TransitionValue,
+  InvokeConfig,
+  ActionRef,
+  StateOutput,
+} from "@relayweave/statecharts"
+```
+
+For states, events and transitions as ideas, read [States and transitions](/docs/concepts/states-and-transitions) and [Hierarchy and parallel](/docs/concepts/hierarchy-and-parallel). For the function that consumes this object, see [`createMachine`](/docs/reference/core#createmachine).
+
+## Machine root
+
+```ts
+type MachineConfig<C, E, I, O, Em, S> = Omit<
+  StateConfig<C, E, Em, S>,
+  "output"
+> & {
+  readonly version?: string
+  readonly context?: C | ((args: { readonly input: I }) => C)
+  readonly output?:
+    | O
+    | ((args: {
+        readonly context: ReadonlyContext<C>
+        readonly event: EventObject
+      }) => O)
+}
+```
+
+The root is a [state node](#state-node) with these additional fields. `context` is required by the types when `C` has required keys; `output` is required by the types when `O` does not include `undefined`.
+
+Wherever a callback receives `context` (guards, actions, `assign` reducers, `input` and `output` mappers, delay functions), its type is `ReadonlyContext<C>`: plain objects, arrays and tuples are deeply readonly, so `context.items.push(x)` does not compile. Functions and values with methods (class instances, `Date`, `Map`) keep their type. `assign` accepts values built from that readonly context, such as `[...context.items, x]`. The [typing guide](/docs/guides/typing-machines#variations) shows both.
+
+| Field     | Type                                      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | `string`                                  | Machine id and root state id. Default `"machine"`. Must be a nonempty string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `version` | `string`                                  | Nonempty string. Valid on the root only. Required to create or restore a [checkpoint](/docs/reference/checkpoints); it is part of the checkpoint identity.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `context` | object, or `({ input }) => object`        | Initial context. A static value is copied with `structuredClone` each time an actor is created; `createMachine` rejects a function, a symbol or a class instance anywhere in it (for example `machine.context.counter: is a Counter instance with a custom prototype…; use a context factory instead: context: () => ({ ... })`), because the copy would lose it. `Date`, `Map`, `Set`, `RegExp`, typed arrays and plain data are fine. A factory runs once per actor and receives the actor's `input`. Omitted means `{}`. Valid on the root only. |
+| `output`  | value, or `({ context, event }) => value` | The actor's output when the machine reaches a top-level final state. Omitted means `undefined`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `types`   | n/a                                       | Not a config field. Declare types with [`setup`](/docs/reference/core#setup).                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+## State node
+
+```ts
+interface StateConfig<C, E, Em, S> {
+  readonly id?: string
+  readonly type?: "atomic" | "compound" | "parallel" | "final" | "history"
+  readonly initial?: string
+  readonly states?: Readonly<Record<string, StateConfig<C, E, Em, S>>>
+  readonly history?: "shallow" | "deep"
+  readonly target?: string
+  readonly on?: { readonly [T in E["type"] | "*"]?: TransitionValue<...> | undefined }
+  readonly always?: TransitionValue<C, CausalEvent<E>, Em, E>
+  readonly onDone?: TransitionValue<C, DoneStateEvent<unknown>, Em, E>
+  readonly entry?: ActionRef<...> | readonly ActionRef<...>[]
+  readonly exit?: ActionRef<...> | readonly ActionRef<...>[]
+  readonly invoke?: InvokeConfig<C, E, Em, S> | readonly InvokeConfig<C, E, Em, S>[]
+  readonly after?: Readonly<Record<string | number, TransitionValue<C, AfterEvent, Em, E>>>
+  readonly tags?: string | readonly string[]
+  readonly meta?: Readonly<Record<string, unknown>>
+  readonly output?: StateOutput | ((args: ActionArgs<C, CausalEvent<E>>) => unknown)
+}
+```
+
+| Field                | Description                                                                                                                                                                              | Rejected when                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | State id used in targets (`#id`), graphs, checkpoints and inspection. Default: the parent's id, a dot, and the state's key (`checkout.payment`); the root's default is the machine `id`. | Not a nonempty string (`PATH.id: expected nonempty string`); another state has the same id (`PATH.id: duplicate state id ID`).  |
+| `type`               | State kind. Default `compound` when `states` has at least one key, otherwise `atomic`.                                                                                                   | Not one of the five kinds (`PATH.type: unsupported state kind`).                                                                |
+| `initial`            | Key of the child entered first. Required on `compound`.                                                                                                                                  | Present on a non-compound state; missing on a compound; naming a key that is not a child.                                       |
+| `states`             | Map from child key to child state. Keys are nonempty and contain no `.`.                                                                                                                 | Not an object; a key is empty or contains `.`; present on `atomic`, `final` or `history`; empty on `parallel`.                  |
+| `history`            | `"shallow"` or `"deep"`. Default `"shallow"`.                                                                                                                                            | Present on a state whose type is not `history`; any other value.                                                                |
+| `target`             | The default target of a `history` state, in the [target syntax](#target-syntax).                                                                                                         | Present on a state whose type is not `history`; not a string; outside the history state's parent; the history state itself.     |
+| `on`                 | Event handlers. A key is an event type, or the single wildcard `"*"`.                                                                                                                    | Not an object; a key is empty; a key contains `*` but is not exactly `*` (`only exact events and full wildcard are supported`). |
+| `always`             | Eventless transitions, evaluated after every transition until none is enabled. Event type `always` in the graph.                                                                         | See [transition fields](#transition).                                                                                           |
+| `onDone`             | Transition taken when the state completes. See [Completion](#completion).                                                                                                                | On the root; on an `atomic`, `final` or `history` state.                                                                        |
+| `entry`              | Actions run when the state is entered.                                                                                                                                                   | An item is not a string, a function or an `assign`/`raise`/`emit` descriptor.                                                   |
+| `exit`               | Actions run when the state is exited.                                                                                                                                                    | Same as `entry`.                                                                                                                |
+| `invoke`             | One service, or an array of services. See [Invocations](#invocations).                                                                                                                   | See [invocations](#invocations).                                                                                                |
+| `after`              | Delayed transitions. See [Delays](#delays).                                                                                                                                              | Not an object; a negative numeric key.                                                                                          |
+| `tags`               | A tag or an array of tags. `snapshot.hasTag(tag)` is true while any active state carries it.                                                                                             | An item is not a string.                                                                                                        |
+| `meta`               | Free-form metadata. Carried into the graph and `snapshot.getMeta()`, keyed by state id. Not part of the checkpoint identity.                                                             | Not a plain object.                                                                                                             |
+| `output`             | Output of a `final` state, delivered with the completion event of its parent.                                                                                                            | On a state that is neither the root nor `final` (`output belongs to the root or a final state`).                                |
+| `context`, `version` | Root fields.                                                                                                                                                                             | On any state except the root.                                                                                                   |
+
+`PATH` in these messages is the position of the node: `machine` for the root, then `.states.KEY` for each level.
+
+### What each state kind accepts
+
+| Kind       | May have                                                                                                                                    | Must not have                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `atomic`   | `on`, `always`, `entry`, `exit`, `invoke`, `after`, `tags`, `meta`, `id`                                                                    | `states`, `initial`, `history`, `target`, `onDone`, `output`                                |
+| `compound` | everything an atomic state has, plus `states`, `initial` (required) and, on a non-root state, `onDone`                                      | `history`, `target`, `output`                                                               |
+| `parallel` | `states` (at least one region), `on`, `always`, `entry`, `exit`, `invoke`, `after`, `tags`, `meta`, `id` and, on a non-root state, `onDone` | `initial`, `history`, `target`, `output`                                                    |
+| `final`    | `entry`, `exit`, `output`, `tags`, `meta`, `id`                                                                                             | `on`, `invoke`, `after`, `always`, `onDone`, `states`, `initial`                            |
+| `history`  | `id`, `history`, `target`, `tags`, `meta`                                                                                                   | `on`, `entry`, `exit`, `invoke`, `after`, `always`, `onDone`, `output`, `states`, `initial` |
+
+Further rules:
+
+- A `history` state needs a parent, and needs a default: either its own `target`, or a parent with an `initial`. A default that resolves through other history defaults in a cycle is rejected (`history default cycle`, `initial/history configuration cycle`).
+- A state with `type: "history"` is a pseudostate. It never appears in `snapshot.active`.
+- Children of a `parallel` state are its regions. Children of a `compound` state are alternatives; exactly one is active.
+
+### Completion
+
+A `final` child completes its `compound` parent. A `parallel` state completes when every non-history region is complete. A completed state raises `relayweave.done.state.ID`, which its `onDone` handles. The root has no `onDone`: when a top-level final state is entered, the actor finishes with `status: "done"` and the root `output`. A `parallel` root finishes when every region is complete.
+
+The guards, actions and `output` function on a `final` state receive a [`CausalEvent`](/docs/reference/core#helper-types).
+
+```ts
+type StateOutput =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | Readonly<Record<string, unknown>>
+  | readonly unknown[]
+```
+
+`output` on a final state is a `StateOutput` value or a function of `{ context, event }`.
+
+## Transition
+
+`on`, `always`, `onDone`, `after` and the `onDone`/`onError` of an invocation all take a `TransitionValue`.
+
+```ts
+type TransitionValue<C, E, Em, Raised> =
+  | string
+  | TransitionConfig<C, E, Em, Raised>
+  | readonly (string | TransitionConfig<C, E, Em, Raised>)[]
+
+interface TransitionConfig<C, E, Em, Raised> {
+  readonly target?: string | readonly string[]
+  readonly guard?: GuardImplementation<C, E>
+  readonly actions?:
+    ActionRef<C, E, Em, Raised> | readonly ActionRef<C, E, Em, Raised>[]
+  readonly reenter?: boolean
+}
+```
+
+| Form                                   | Meaning                                                                                                                                             |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"target"`                             | Shorthand for `{ target: "target" }`.                                                                                                               |
+| `{ ... }`                              | A transition with the fields below.                                                                                                                 |
+| `[a, b, c]`                            | Ordered alternatives. They are tried in order and the first whose guard passes (or that has no guard) is taken.                                     |
+| the key present, value `undefined`     | A **forbidden** handler. The event is consumed with no effect, and handlers on ancestors do not see it. The graph marks the edge `forbidden: true`. |
+| `{}` or `{ actions }` without `target` | A **targetless** handler. It runs its actions and leaves the configuration unchanged. No exit or entry actions run and timers keep running.         |
+
+| Field     | Description                                                                                                                                   | Rejected when                                                                                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target`  | A [target string](#target-syntax), or an array of them.                                                                                       | An item is not a string; a string is empty or does not resolve; several targets do not address distinct regions of one `parallel` state (`multiple targets must address distinct parallel regions`). |
+| `guard`   | A name registered in `guards`, or an inline function `({ context, event }) => boolean`. A guard runs synchronously and must return a boolean. | Anything else (`expected named or inline guard`).                                                                                                                                                    |
+| `actions` | One action or an array, run in order after exit actions and before entry actions.                                                             | An item is not a string, a function, or an `assign`, `raise` or `emit` descriptor.                                                                                                                   |
+| `reenter` | When `true`, a transition whose targets are the source or its descendants exits and re-enters the source. Default `false`.                    | Not a boolean.                                                                                                                                                                                       |
+
+A transition whose targets are all the source state or inside it does not exit or re-enter the source unless `reenter: true`.
+
+Event selection is by depth. The deepest active state with an enabled handler wins; ancestors are consulted only when no descendant handles the event. In one state, handlers for the exact event type are tried first, then `"*"`. Parallel regions each select independently.
+
+## Target syntax
+
+A target string is resolved when the machine is compiled.
+
+| Form        | Resolves to                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------- |
+| `"name"`    | The sibling of the source state with that key. For the root, a child of the root.                          |
+| `"a.b"`     | Descendant `b` of sibling `a`.                                                                             |
+| `".name"`   | A child of the source state. `".a.b"` descends further.                                                    |
+| `"#id"`     | The state with that id, anywhere in the machine.                                                           |
+| `"#id.a.b"` | Descendant `a.b` of the state with id `id`. The longest id that prefixes the string is used as the anchor. |
+
+An empty string is rejected (`target must not be empty`). An id or key that does not exist is rejected (`unknown absolute target #ID`, `unknown state target segment "KEY" beneath ID`). Targets can be a `history` state, which resolves to the remembered configuration or its default. Several targets (an array) are entered together.
+
+## Invocations
+
+```ts
+type InvokeConfig<C, E, Em, S> = {
+  readonly id?: string
+  readonly src: S
+  readonly input?: I | ((args: ActionArgs<C, CausalEvent<E>>) => I)
+  readonly onDone?: TransitionValue<C, DoneActorEvent<Output>, Em, E>
+  readonly onError?: TransitionValue<C, ErrorActorEvent, Em, E>
+}
+```
+
+`I` and `Output` come from `src`. `input` is required by the types when the service's input type does not include `undefined`. [Services and effects](/docs/concepts/services-and-effects) explains behavior.
+
+| Field     | Description                                                                                                                                                                                            | Rejected when                                                                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | Invocation id, used in `relayweave.done.actor.ID` and `relayweave.error.actor.ID`. Default `STATEID:invoke:INDEX`, with `INDEX` the position in the state's `invoke` array. Unique across the machine. | Not a nonempty string; duplicates another invocation (`duplicate invocation id ID`).                                                                                                        |
+| `src`     | A name registered in `actors`, a [`fromPromise`](/docs/reference/core#frompromise) or [`fromCallback`](/docs/reference/core#fromcallback) value, or a child `Machine`.                                 | Anything else (`expected registered actor name or actor logic`). A name with no registered actor fails when the service starts: `STATEID.invoke.ID.src: missing actor implementation NAME`. |
+| `input`   | The service's input: a value, or a function of `{ context, event }` evaluated each time the state is entered.                                                                                          | n/a                                                                                                                                                                                         |
+| `onDone`  | Transition taken when a promise or child machine completes. The event carries `output`. Callback services never complete.                                                                              | See [transition](#transition).                                                                                                                                                              |
+| `onError` | Transition taken when the service fails. The event carries `error`. Without it, a failure puts the actor in `status: "error"`.                                                                         | See [transition](#transition).                                                                                                                                                              |
+
+An invocation is started when its state is entered and cancelled when the state is exited. Cancelling aborts the `AbortSignal` and drops later results; it does not undo what the service already did.
+
+## Delays
+
+`after` maps a delay to a transition. A key is either a number of milliseconds (`1000` or `"1000"`) or a name registered in `delays`.
+
+| Key                      | Meaning                                                                                                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| numeric (`500`, `"500"`) | A fixed delay in milliseconds. Negative values are rejected (`PATH.after.KEY: delay must be nonnegative`).                                                                                                            |
+| any other string         | A name looked up in `delays` when the state is entered. The entry is a number or a function `({ context, event }) => number`. A missing name fails at that moment with `ID.delay: missing delay implementation NAME`. |
+
+A delay that resolves to a non-finite or negative number throws `RangeError` with `ID.delay: expected a finite non-negative delay`. Timers start when the state is entered and are cancelled when it is exited. See [Time and delays](/docs/concepts/time-and-delays).
+
+## Actions
+
+```ts
+type ActionRef<C, E, Em, Raised> =
+  | string // registered action name
+  | ActionImplementation<C, E> // inline function
+  | AssignAction<C, E> // from assign()
+  | RaiseAction<C, E, Raised> // from raise()
+  | EmitAction<C, E, Em> // from emit()
+```
+
+Where an `ActionRef` is accepted, so is an array of them. Actions run in this order for one transition: exit actions of exited states (innermost first), then the transition's actions, then entry actions of entered states (outermost first). `assign` takes effect in order: later actions and guards see the updated context. [Execution model](/docs/concepts/execution-model) gives the full order.
+
+A string that is not registered throws `actions.NAME: missing action implementation` when the action is reached.
+
+## Validation errors
+
+The compiler throws `TypeError` for these. `PATH` is the node position.
+
+| Message                                                                                   | Cause                                                           |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `machine: expected configuration object`                                                  | The config is not an object.                                    |
+| `machine.id: expected nonempty string`                                                    | The root `id` is not a nonempty string.                         |
+| `PATH: expected state configuration object`                                               | A state value is not an object.                                 |
+| `PATH.FIELD: unsupported field`                                                           | A key outside the field tables on this page.                    |
+| `PATH.version: expected a nonempty version on the machine root only`                      | `version` on a child state, or not a nonempty string.           |
+| `PATH.context: context belongs to the machine root`                                       | `context` on a child state.                                     |
+| `PATH.type: unsupported state kind`                                                       | Unknown `type`.                                                 |
+| `PATH.states: state keys must be nonempty and cannot contain dots`                        | An invalid child key.                                           |
+| `PATH.states: KIND states cannot have children`                                           | `states` on an atomic, final or history state.                  |
+| `PATH.states: parallel state needs regions`                                               | A parallel state with no non-history child.                     |
+| `PATH.initial: compound state requires an initial child`                                  | A compound state without `initial`.                             |
+| `PATH.initial: unknown child "KEY"; expected one of …`                                    | `initial` names a missing child.                                |
+| `PATH.initial: initial "KEY" has no child state to start in because PATH.states is empty` | `initial` next to an empty or missing `states` map.             |
+| `PATH.initial: initial is only valid on compound states, but this state is KIND`          | `initial` on a parallel, final or history state.                |
+| `PATH.FIELD: history is a structural pseudostate and cannot execute behavior`             | A behavior field on a history state.                            |
+| `PATH.FIELD: final states cannot handle events or own services/timers`                    | `on`, `invoke`, `after`, `always` or `onDone` on a final state. |
+| `PATH.onDone: onDone belongs to a non-root compound or parallel state`                    | Misplaced `onDone`.                                             |
+| `PATH.output: output belongs to the root or a final state`                                | Misplaced `output`.                                             |
+| `PATH.history: expected shallow/deep history on a history state`                          | A bad or misplaced `history`.                                   |
+| `PATH.target: default target belongs to a history state`                                  | `target` on a non-history state.                                |
+| `PATH.target: history default must be within its parent`                                  | A history default outside its parent.                           |
+| `PATH.target: history needs an explicit default or parent initial`                        | No default is available.                                        |
+| `PATH.on: expected event handler map`                                                     | `on` is not an object.                                          |
+| `PATH.on.EVENT: only exact events and full wildcard are supported`                        | A partial wildcard such as `"user.*"`, or an empty key.         |
+| `PATH: expected target, transition object, or ordered alternatives`                       | A handler value of the wrong shape.                             |
+| `PATH.guard: expected named or inline guard`                                              | `guard` is neither a string nor a function.                     |
+| `PATH.reenter: expected boolean`                                                          | `reenter` is not a boolean.                                     |
+| `PATH.actions: expected named/inline action or supported action helper`                   | An invalid action item.                                         |
+| `PATH.tags: expected strings`                                                             | A non-string tag.                                               |
+| `PATH.meta: expected metadata object`                                                     | `meta` is not an object.                                        |
+| `PATH.invoke[N]: expected invocation object`                                              | An invocation is not an object.                                 |
+| `PATH.invoke[N].FIELD: unsupported field`                                                 | A key other than `id`, `src`, `input`, `onDone`, `onError`.     |
+| `PATH.after: expected delay map`                                                          | `after` is not an object.                                       |
+
+A configuration that compiles can still miss implementations for the guards, actions, actors and delays it names. `createActor` throws one error listing every missing name; see [`createActor`](/docs/reference/core#createactor).

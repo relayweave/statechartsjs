@@ -1,0 +1,263 @@
+---
+title: Actor and snapshot
+description: The Actor methods, ActorOptions fields, Snapshot fields and methods, statuses, Clock and Subscription types.
+---
+
+An actor is a running instance of a machine. A snapshot is an immutable view of its state. Both are types exported from the root of `@relayweave/statecharts`; you obtain an actor from [`createActor`](/docs/reference/core#createactor).
+
+```ts
+import type {
+  Actor,
+  ActorOptions,
+  Snapshot,
+  Subscription,
+  Clock,
+} from "@relayweave/statecharts"
+```
+
+For how actors behave over time, read [Machines and actors](/docs/concepts/machines-and-actors) and [Execution model](/docs/concepts/execution-model).
+
+## Actor
+
+```ts
+interface Actor<
+  C,
+  E extends EventObject,
+  I,
+  O,
+  Em extends EventObject,
+  P extends string = string,
+> {
+  start(): this
+  stop(): this
+  send(event: E): void
+  getSnapshot(): Snapshot<C, unknown, O, E, P>
+  getPersistedSnapshot(): PersistedSnapshot
+  subscribe(
+    observer:
+      | ((snapshot: Snapshot<C, unknown, O, E, P>) => void)
+      | {
+          next?(snapshot: Snapshot<C, unknown, O, E, P>): void
+          error?(error: unknown): void
+          complete?(): void
+        },
+  ): Subscription
+  on<T extends Em["type"]>(
+    type: T,
+    listener: (event: EventFor<Em, T>) => void,
+  ): Subscription
+}
+
+interface Subscription {
+  unsubscribe(): void
+}
+```
+
+### start
+
+`start(): this`
+
+Starts the actor: runs the initial entry actions, starts initial services and timers, publishes the first snapshot, then delivers any events that were sent before `start()`, in order. Returns the actor.
+
+- Calling `start()` on an actor that has already started does nothing.
+- An actor whose status is `stopped` or `error` cannot be started again. `start()` returns the actor unchanged. The exception is an actor restored from a terminal [checkpoint](/docs/reference/checkpoints), which publishes its terminal snapshot on start.
+- An actor created from a checkpoint starts without replaying entry actions; see [Checkpoints](/docs/reference/checkpoints#restore-semantics).
+
+### stop
+
+`stop(): this`
+
+Stops the actor. Pending events are discarded, running services receive an abort signal and have their disposers called, timers are cancelled, and the status becomes `"stopped"`. The last snapshot is published, then observers receive `complete` and are removed. Returns the actor.
+
+Calling `stop()` on an actor whose status is already `done`, `stopped` or `error` does nothing. Stopping does not undo anything a service already did.
+
+### send
+
+`send(event: E): void`
+
+Queues an event for the machine. Events are processed one at a time, in arrival order. Events sent while the actor is processing another (for example from an action) wait in the queue.
+
+| Case                                                   | Result                                                                                                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The actor has not started and is still `active`        | The event is queued and delivered in order when `start()` finishes its initial effects. If the actor is stopped or completes before then, the queue is discarded. |
+| The actor's status is `done`, `stopped` or `error`     | The event is ignored. No error is thrown.                                                                                                                         |
+| `event` is not an object with a nonempty string `type` | Throws `TypeError` with the message `event: expected an object with a string type`.                                                                               |
+| No state handles the event                             | The event changes nothing. The current snapshot is kept and subscribers are not notified.                                                                         |
+| A forbidden handler matches                            | The event is consumed and changes nothing. The current snapshot is kept and subscribers are not notified.                                                         |
+
+Errors raised while processing an event (a throwing action, a guard that returns a non-boolean) do not propagate out of `send`. They put the actor in the `error` status; see [Errors](#errors).
+
+### getSnapshot
+
+`getSnapshot(): Snapshot<C, unknown, O, E>`
+
+Returns the current snapshot. Before `start()` it is the initial snapshot. The same object is returned until the next publication. A processed event publishes exactly one snapshot, after eventless transitions and raised events have settled; intermediate configurations are never published. An event that changes nothing observable keeps the current snapshot: `getSnapshot()` returns the same object and subscribers are not notified. Nothing observable means the same context object, active configuration, history, completed states, status, output and error, and a step that neither exited nor started a state that owns services or timers (a self-transition that restarts a service still publishes). A new snapshot object therefore means something changed. Imperative actions of an event that publishes nothing still run.
+
+### getPersistedSnapshot
+
+`getPersistedSnapshot(): PersistedSnapshot`
+
+Returns a detached, JSON-safe [checkpoint](/docs/reference/checkpoints) of a started, idle actor. The returned value shares no references with the actor. Throws `Error` in these cases:
+
+| Message                                                                                                          | Cause                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getPersistedSnapshot: checkpoint a started, quiescent actor after its macrostep; defer effect-time persistence` | The actor has not started, or it is in the middle of processing (called from an action, a guard, a disposer, an `inspect` callback, or while events are queued). |
+| `getPersistedSnapshot: simulation actors cannot produce executable checkpoints`                                  | The actor was created with `effects: false`.                                                                                                                     |
+| `getPersistedSnapshot: clock.now() is required for pending timer checkpoints`                                    | A timer is pending and `clock.now` is missing.                                                                                                                   |
+
+It also throws `RangeError` with `clock.now: expected finite nondecreasing milliseconds` when the clock reports a bad time, and `TypeError` for context, input, output or error data that is not JSON-safe (`PATH: expected JSON-safe data` and related messages), for a machine without a `version` (`machine.version: execution persistence requires an explicit machine version`), and for an invocation whose source is not registered.
+
+### subscribe
+
+`subscribe(observer): Subscription`
+
+Registers an observer, a function (treated as `next`) or an object with any of `next`, `error` and `complete`. Returns a handle whose `unsubscribe()` removes the observer.
+
+- Once the actor has started, `subscribe` calls `next` synchronously with the current snapshot, then again for each later snapshot. Before `start()`, `next` is first called when the actor starts.
+- When the actor reaches `done` or is stopped, observers receive `complete` once and are removed.
+- When the actor reaches `error`, observers receive `error` with the error and are removed.
+- Subscribing to an actor that has already finished delivers the final snapshot and then `complete` (or `error`) immediately.
+- An observer that throws does not interrupt the actor. The exception is re-thrown from a microtask, where the host sees it as an uncaught error.
+
+### on
+
+`on<T extends Em["type"]>(type: T, listener: (event: EventFor<Em, T>) => void): Subscription`
+
+Registers a listener for events published by `emit` actions. Listeners are called synchronously, in the order registered, while the event's effects run and before that event's snapshot is published. Emitted events are not sent to the machine. With `effects: false` nothing is delivered. Listeners are removed when the actor finishes or stops. A listener that throws is handled like a throwing observer.
+
+## ActorOptions
+
+```ts
+interface ActorRuntimeOptions {
+  readonly clock?: Clock
+  readonly inspect?: (event: InspectionEvent) => void
+  readonly effects?: boolean
+  readonly reportError?: (error: UnhandledActorError) => void
+}
+
+// createActor: `input` is required when I does not include undefined
+type ActorOptions<I> = ({ readonly input?: I } | { readonly input: I }) &
+  ActorRuntimeOptions
+
+// restoreActor
+type RestoreActorOptions<C> = {
+  readonly snapshot: unknown
+  readonly restore: RestoreOptions<C>
+} & ActorRuntimeOptions
+```
+
+`createActor` takes `ActorOptions<I>`. [`restoreActor`](/docs/reference/core#restoreactor) takes `RestoreActorOptions<C>`, which has no `input`; restoring a checkpoint with `input`, or creating an actor with `snapshot`, is a type error.
+
+| Field         | Type                                                              | Description                                                                                                                                                                                                                      |
+| ------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `input`       | `I`                                                               | `createActor` only. The actor's input. Passed to the `context` and `output` factories and to the init event. Required by the types when `I` does not include `undefined`.                                                        |
+| `snapshot`    | `unknown`                                                         | `restoreActor` only. A checkpoint from `getPersistedSnapshot()`, as parsed JSON.                                                                                                                                                 |
+| `restore`     | [`RestoreOptions<C>`](/docs/reference/checkpoints#restoreoptions) | `restoreActor` only. Context decoder and restart policy.                                                                                                                                                                         |
+| `clock`       | [`Clock`](#clock)                                                 | Timer implementation for `after` transitions. Defaults to the platform timers.                                                                                                                                                   |
+| `inspect`     | `(event: InspectionEvent) => void`                                | Receives an [inspection record](/docs/reference/graph-protocol#inspectionevent) for every runtime step. Without it, no records are created. A throwing callback does not interrupt the actor.                                    |
+| `effects`     | `boolean`                                                         | Default `true`. With `false`, the actor plans and applies context updates and transitions but runs no function actions, delivers no emitted events, and starts no services or timers. Such an actor cannot produce a checkpoint. |
+| `reportError` | `(error: UnhandledActorError) => void`                            | Receives a failure that no subscriber's `error` callback handled. Defaults to `globalThis.reportError` when it exists, else `console.error`. See [Errors](#errors).                                                              |
+
+Options apply to one actor. Child machines started by `invoke` use the parent's `clock` and `inspect` callback; their inspection records carry their own `actorId`.
+
+## Snapshot
+
+```ts
+interface Snapshot<C, V, O, E extends EventObject, P extends string = string> {
+  readonly context: ReadonlyContext<C>
+  readonly value: V
+  readonly status: "active" | "done" | "stopped" | "error"
+  readonly output?: O
+  readonly error?: unknown
+  readonly active: readonly string[]
+  readonly history?: Readonly<Record<string, readonly string[]>>
+  readonly tags: ReadonlySet<string>
+  matches(value: StateMatch<P>): boolean
+  hasTag(tag: string): boolean
+  can(event: E): boolean
+  getMeta(): Readonly<Record<string, Readonly<Record<string, unknown>>>>
+}
+```
+
+A snapshot is frozen, and so are the plain objects and arrays in its `context`. Snapshots returned by an actor have `V = unknown`. `P` is the machine's valid dotted state paths when the machine was authored with `setup(...).createMachine`; untyped machines use `string`, so `matches` accepts any string. See [Machines and actors](/docs/concepts/machines-and-actors#snapshots).
+
+| Field     | Description                                                                                                                                                                                                                                                                                                                   |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context` | The context, typed deeply readonly. Plain objects and arrays are frozen, so mutating them throws a `TypeError` in strict mode. Class instances, `Map`, `Set` and `Date` are not frozen.                                                                                                                                       |
+| `value`   | The state value, deeply frozen. Snapshots in the same active configuration share it. A compound state with an atomic or final active child is that child's key (`"drafting"`). A compound state with a nested active child is an object (`{ checkout: "payment" }`). A parallel state is an object with one entry per region. |
+| `status`  | Lifecycle status; see [Status values](#status-values).                                                                                                                                                                                                                                                                        |
+| `output`  | The machine's output, present when `status` is `"done"` and the machine produces one.                                                                                                                                                                                                                                         |
+| `error`   | The thrown value, present when `status` is `"error"`.                                                                                                                                                                                                                                                                         |
+| `active`  | Ids of every active state from the root down, in definition order. History states never appear.                                                                                                                                                                                                                               |
+| `history` | Remembered configurations, keyed by the id of the history state. Shallow history records the direct child of its parent that was active; deep history records the active leaf states. Always an object on actor snapshots.                                                                                                    |
+| `tags`    | The union of `tags` of all active states, as a `ReadonlySet`. Snapshots in the same active configuration share it.                                                                                                                                                                                                            |
+
+| Method           | Description                                                                                                                                                                                                                                                                                                                                              |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `matches(value)` | True when `value` describes part of the current configuration. A string matches when it equals the current value or is a key of the top-level value object; use a dotted path for deeper states (`"checkout.payment"`). An object matches when each key is present and each nested value matches; an empty object matches any value present at that key. |
+| `hasTag(tag)`    | True when `tag` is in `tags`.                                                                                                                                                                                                                                                                                                                            |
+| `can(event)`     | True when the machine, in this snapshot, has an enabled handler for `event` that has a target or actions. Guards are evaluated with this snapshot's context and `event`. Returns false for a forbidden handler, for an unhandled event, and when `status` is not `"active"`.                                                                             |
+| `getMeta()`      | Returns `meta` of each active state that defines it, keyed by state id.                                                                                                                                                                                                                                                                                  |
+
+`matches`, `hasTag`, `getMeta`, `value`, `active` and `tags` are shared by snapshots in the same active configuration, so treat all of them as immutable. `can` is per snapshot.
+
+`can` evaluates guards. They run synchronously and must not have side effects.
+
+## Status values
+
+| `status`  | Meaning                                                                            | `output` / `error`                   | Can receive events |
+| --------- | ---------------------------------------------------------------------------------- | ------------------------------------ | ------------------ |
+| `active`  | Running, or created and not yet started.                                           | Neither.                             | After `start()`    |
+| `done`    | A top-level final state was reached, or every region of a parallel root completed. | `output` if the machine defines one. | No                 |
+| `stopped` | `stop()` was called while active.                                                  | Neither.                             | No                 |
+| `error`   | Processing failed.                                                                 | `error` holds the thrown value.      | No                 |
+
+`done`, `stopped` and `error` are terminal. A terminal actor has no running services or timers.
+
+## Errors
+
+An error during processing sets the status to `error`, discards queued events, cancels services and timers, publishes a snapshot whose `context` and `value` are the last committed ones, and notifies observers through `error`. `snapshot.error` holds the thrown value. The causes are:
+
+| Cause                                                                                          | Error                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An action, guard, `assign` reducer, input function, delay function or `output` function throws | The thrown value.                                                                                                                                                                      |
+| An action, guard or `assign` reducer mutates the frozen context                                | `TypeError`: `PATH: context is frozen, so actions, guards and assign callbacks cannot mutate it (…). Return the changed values from assign(...) instead.` `cause` is the engine error. |
+| A guard returns a non-boolean                                                                  | `TypeError`: `PATH.guard: guard must return a synchronous boolean`.                                                                                                                    |
+| An action, guard or assignment returns a promise                                               | `TypeError`: `…: expected synchronous execution; put asynchronous work in an invoked fromPromise/fromCallback service`.                                                                |
+| A delay resolves to a negative or non-finite number                                            | `RangeError`: `PATH.delay: expected a finite non-negative delay`.                                                                                                                      |
+| A service's `src` is not actor logic                                                           | `TypeError`: `PATH.src: expected actor logic`.                                                                                                                                         |
+| A service fails and the invoking state has no `onError`                                        | The service's error.                                                                                                                                                                   |
+| Eventless and raised transitions do not settle                                                 | `Error`: `ID: nonsettling macrostep for TYPE; …; exceeded 1000 internal/eventless steps`.                                                                                              |
+
+`PATH` is the definition path of the failing field, for example `machine.states.a.on.GO.actions` or `machine.states.loading.invoke[0]`.
+
+A named guard, action, actor or delay with no implementation is not an actor error: `createActor` throws one `TypeError` that lists every missing name before the actor exists. See [`createActor`](/docs/reference/core#createactor).
+
+A service failure with an `onError` handler is not an actor error: the handler runs like any transition. Errors thrown by observers, `on` listeners and `inspect` callbacks are never actor errors.
+
+### Unobserved failures
+
+If an actor enters `error` and no subscriber has an `error` callback, the actor reports an [`UnhandledActorError`](/docs/reference/core#unhandledactorerror) (machine id, definition path when known, the thrown value as `cause`) through `options.reportError`. By default that is `globalThis.reportError` where it exists and `console.error` otherwise. One subscriber with an `error` callback is enough to suppress the report.
+
+## Clock
+
+```ts
+interface Clock {
+  setTimeout(callback: () => void, delay: number): unknown
+  clearTimeout(id: unknown): void
+  /** Monotonic milliseconds, required when checkpointing pending timers. */
+  now?(): number
+}
+```
+
+| Member                        | Description                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `setTimeout(callback, delay)` | Schedules `callback` after `delay` milliseconds and returns a handle.                                             |
+| `clearTimeout(id)`            | Cancels the handle returned by `setTimeout`.                                                                      |
+| `now()`                       | Optional. Finite, nondecreasing milliseconds. Required to call `getPersistedSnapshot()` while a timer is pending. |
+
+The default clock uses platform timers and monotonic time. It splits delays longer than the platform's maximum timer into several timers. A custom clock makes tests deterministic; see [Testing](/docs/guides/testing) and [Time and delays](/docs/concepts/time-and-delays).
+
+## Related types
+
+`InspectionEvent` and `SnapshotLike` are documented with the [graph protocol](/docs/reference/graph-protocol). `PersistedSnapshot` and `RestoreOptions` are documented with [checkpoints](/docs/reference/checkpoints).

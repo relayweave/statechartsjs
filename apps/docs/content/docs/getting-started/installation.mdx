@@ -1,0 +1,210 @@
+---
+title: Installation
+description: Install the core package, the adapters you need, and configure TypeScript.
+---
+
+This page gets the packages into a project and confirms they resolve. You need
+Node 22 or newer and TypeScript 5.5 or newer. The CLI needs Node 24 or newer.
+See [Supported versions](#supported-versions) for every minimum and what it is
+tested against.
+
+{/* UNRELEASED: remove this callout when the packages are published to npm. */}
+
+<Callout type="warn" title="The packages are not on npm yet">
+  `npm install @relayweave/statecharts` currently fails with `404 Not Found`.
+  Until the first release, pack the packages from a clone and install the
+  tarballs instead. Everywhere this page says `npm install <package>`, install
+  the matching tarball.
+
+```sh
+git clone https://github.com/relayweave/statechartsjs
+cd statechartsjs
+pnpm install && pnpm run build
+pnpm --filter "./packages/*" exec pnpm pack --pack-destination ~/relayweave-packs
+```
+
+Then, in your project, install the core package, plus any others you need,
+from the files in `~/relayweave-packs`:
+
+```sh
+npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz
+```
+
+Install packages that depend on each other in one command: every package needs
+the core tarball beside it, and the CLI also needs the explorer tarball.
+
+</Callout>
+
+{/* END UNRELEASED */}
+
+<Steps>
+
+<Step>
+
+### Create a project
+
+Skip this step if you already have a TypeScript project. Otherwise create one
+that runs TypeScript files directly:
+
+```sh
+mkdir statecharts-demo && cd statecharts-demo
+npm init -y
+npm pkg set type=module
+```
+
+`npm pkg set type=module` matters: `npm init` creates a CommonJS project, and
+this package is ESM-only. [ESM only](#check-your-typescript-settings) below
+shows the error CommonJS produces.
+
+</Step>
+
+<Step>
+
+### Install the core package
+
+Every project needs `@relayweave/statecharts`. It has no runtime dependencies.
+In a new project, also install `tsx`, which runs TypeScript files, and
+TypeScript to check them.
+
+```npm
+npm install @relayweave/statecharts
+npm install --save-dev tsx typescript @types/node
+```
+
+</Step>
+
+<Step>
+
+### Add the packages you use
+
+Each package below is optional and installed separately.
+
+| Package                            | Install it to                                                                                | Peer dependencies                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `@relayweave/statecharts`          | Define machines, run actors, write services, checkpoint, verify (`/verification`)            | None                                                                                                 |
+| `@relayweave/statecharts-react`    | Own an actor in a component with `useMachine`, `useActorRef`, or read one with `useSelector` | `react` 18 or 19                                                                                     |
+| `@relayweave/statecharts-query`    | Invoke TanStack Query queries and mutations from an existing `QueryClient`                   | `@tanstack/query-core` 5                                                                             |
+| `@relayweave/statecharts-explorer` | Embed the read-only explorer UI or its server in your own tooling                            | Server: none. UI, all optional: `react` and `react-dom` 19, `@xyflow/react`, `elkjs`, `lucide-react` |
+| `@relayweave/statecharts-cli`      | Run `statecharts check` and `statecharts visualize` from the command line                    | None, needs Node 24 or newer                                                                         |
+
+For a React app, install the binding and the core together. The binding does
+not bundle the core, so install both.
+
+```npm
+npm install @relayweave/statecharts @relayweave/statecharts-react react react-dom
+```
+
+Install the CLI as a development dependency. It already depends on the
+explorer, so `statecharts visualize` does not need a separate explorer install.
+
+```npm
+npm install --save-dev @relayweave/statecharts-cli
+```
+
+</Step>
+
+<Step>
+
+### Check your TypeScript settings
+
+The packages are ESM-only and expose their types through `exports`, so the
+resolver must read `exports`. Use `"moduleResolution": "Bundler"`, `"NodeNext"`
+or `"Node16"`. The classic `"node"` (also called `node10`) resolver does not read
+`exports`.
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "verbatimModuleSyntax": true,
+    "noEmit": true
+  }
+}
+```
+
+- **`strict: true`.** The library's own types and tests are written and checked
+  under `strict`. Turn it on.
+- **ESM only.** There is no CommonJS build. In a CommonJS project, TypeScript
+  compiles but the program fails at run time with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` and the message `No "exports" main defined`.
+  Set `"type": "module"` in `package.json`, or load the package with
+  `await import("@relayweave/statecharts")`.
+- **React.** Add `"jsx": "react-jsx"` and `"lib": ["ES2023", "DOM"]` to
+  compile `.tsx` files.
+- **DOM types.** `fromPromise` services receive an `AbortSignal`, which comes
+  from the `DOM` or Node type definitions. Browser apps already have it; Node
+  projects get it from `@types/node`.
+
+The core, React and Query packages have no `node:` imports, so a bundler can
+include them in a browser build. The CLI and the explorer server are
+Node-only tools.
+
+</Step>
+
+<Step>
+
+### Confirm the install
+
+Save this file as `verify.ts`. It creates a machine, runs it as an actor, sends
+one event and prints the state.
+
+<include cwd lang="ts" meta='title="verify.ts"'>
+  snippets/getting-started/installation/verify.ts
+</include>
+
+Run it:
+
+```sh
+npx tsx verify.ts
+```
+
+```text title="Output of verify.ts"
+on
+```
+
+If it prints `on`, the package resolves and runs. To check types as well, run
+`npx tsc`. If your editor reports that the module cannot be found, recheck
+`moduleResolution` above.
+
+</Step>
+
+</Steps>
+
+## Supported versions
+
+Every minimum below is installed and exercised in CI, not just declared. The
+packed packages are installed into an isolated project at the lowest React,
+TanStack Query and TypeScript versions listed, and the core, React, Query and
+explorer test suites run on the minimum Node version.
+
+| Requirement                                             | Minimum | Tested with             |
+| ------------------------------------------------------- | ------- | ----------------------- |
+| Node.js: core, React, Query and explorer                | 22      | 22 and 24               |
+| Node.js: CLI                                            | 24      | 24                      |
+| TypeScript                                              | 5.5     | 5.5.4 and 7             |
+| `react`: `@relayweave/statecharts-react`                | 18.0    | 18.0.0 and 19           |
+| `react` and `react-dom`: explorer                       | 19.0    | 19                      |
+| `@tanstack/query-core`: `@relayweave/statecharts-query` | 5.95    | 5.95.2 and a recent 5.x |
+
+The peer ranges stop at the next major version (`react` `^18.0.0 || ^19.0.0`,
+`@tanstack/query-core` `^5.95.2`), so a major release this table does not list
+is not claimed to work. TypeScript 5.4 and older are not supported: the
+published declarations use `NoInfer`, and 5.4 cannot infer a typed `input` for an
+invoked service.
+
+## Next
+
+<Cards>
+  <Card
+    title="Quickstart"
+    href="/docs/getting-started/quickstart"
+    description="Define a review workflow, run it and watch it change state."
+  />
+  <Card
+    title="Package map"
+    href="/docs/reference"
+    description="Every package and its entry points."
+  />
+</Cards>

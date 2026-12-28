@@ -1,0 +1,297 @@
+---
+title: Execution model
+description: Exactly what happens, and in what order, between sending an event and receiving a snapshot.
+---
+
+When you send an event, the actor processes it completely before it looks at
+anything else, and then publishes one snapshot if something changed. This page is the precise
+contract for that step: how events are queued, the order of exits, actions and
+entries, when assignments take effect, how eventless and raised events settle,
+and what happens when an action throws. Once you know it, you can predict the
+log of any machine.
+
+## Run to completion
+
+An actor handles one event at a time, and each event runs to completion: the
+transition, its follow-ups and the new snapshot all finish before the next event
+is looked at. Nothing ever observes a half-finished step.
+
+Events wait in a first-in, first-out **mailbox**. When something sends an event
+during a step (an action, a subscriber, a service callback), the event joins the
+back of the mailbox instead of interrupting the step.
+
+<include cwd lang="ts" meta='title="mailbox.ts"'>
+  snippets/concepts/execution-model.ts#mailbox
+</include>
+
+The first subscriber sends `BACK` while it handles the `b` snapshot. The second
+subscriber still receives `b`, and only then does `BACK` run. Both subscribers
+see `a`, `b`, `a`.
+
+## One macrostep
+
+Processing one event is a **macrostep**, and it has two phases. First the
+runtime **plans**: it works out everything that will happen, without running
+any of your imperative code. Then it **runs the effects** it planned, in order,
+and publishes one snapshot when something observable changed.
+
+<Mermaid
+  chart={`flowchart TD
+  A["Take the oldest event from the mailbox"] --> B
+  subgraph P["Phase 1: plan (pure, nothing has run yet)"]
+    B["Select the transitions to take"] --> C["Order exits, transition actions and entries"]
+    C --> D["Apply assign updates, collect actions"]
+    D --> F{"Enabled always transition?"}
+    F -- yes --> B
+    F -- no --> G{"Raised events waiting?"}
+    G -- yes, the oldest --> B
+  end
+  G -- no --> H
+  subgraph R["Phase 2: run effects, in planned order"]
+    H["Exit actions, release services and timers"] --> I["Transition actions, emitted events"]
+    I --> J["Entry actions, start services and timers"]
+  end
+  J --> K["Publish one settled snapshot if anything changed"]
+  K --> A`}
+/>
+
+In order:
+
+1. **Select.** Starting at the deepest active states, find the first enabled
+   handler, falling back to parents, as in
+   [which handler wins](/docs/concepts/states-and-transitions#which-handler-wins).
+   In parallel regions, each region selects its own. If nothing is enabled, the
+   step ends here and the event is ignored.
+2. **Order the work.** The states the transition exits come first, deepest
+   first, then the transition's actions in the order you listed them, then the
+   states it enters, ancestors first. Ancestors that stayed active, and their
+   services and timers, are not touched. Guards are evaluated and `assign`
+   updates are applied here, in list order.
+3. **Settle.** If a state now has an enabled `always` transition, plan it too,
+   repeating from step 1 with the same causal event. When none is enabled, take
+   the oldest event raised so far and repeat with that event. Raised events
+   are handled before the next event in the mailbox. Everything is still
+   planning: no action has run.
+4. **Run the effects.** The runtime now runs the planned effects in order, one
+   planned step after another: each
+   exited state's exit actions, then the services and timers it owns are
+   released; the transition actions; and each entered state's entry actions,
+   after which the services and timers it owns start. Emitted events reach
+   their listeners as their action runs.
+5. **Publish.** When the event changed something observable, the actor
+   publishes one snapshot to its subscribers, once per processed event. When it
+   changed nothing, the current snapshot stays and no subscriber is notified.
+
+The machine below logs every action with the event that caused it. Sending
+`SUBMIT` to it produces the log that follows the code.
+
+<include cwd lang="ts" meta='title="flow.ts"'>
+  snippets/concepts/execution-model.ts#order
+</include>
+
+```text
+exit draft (SUBMIT)
+exit editing (SUBMIT)
+action 1 (SUBMIT)
+action 2 (SUBMIT)
+enter sending (SUBMIT)
+enter routing (SUBMIT)
+exit routing (SUBMIT)
+always (SUBMIT)
+enter waiting (SUBMIT)
+handle AUDIT (AUDIT)
+```
+
+Read it against the steps. The exits run deepest first. The transition's two
+actions follow, with the assignment and `raise` between them producing no log
+line. The entries run ancestors first. The eventless transition leaves `routing`
+before anything else. The raised `AUDIT` is handled last, by the state the
+machine settled into. The subscriber then receives a single snapshot for the
+whole sequence.
+
+## Plan first, then run
+
+Inside a step, the runtime separates deciding from doing. It plans the whole
+macrostep first: it selects transitions, evaluates guards, applies every
+`assign` and collects the actions in order. Only then does it run the imperative
+actions, deliver emitted events and start or stop services.
+
+Two consequences follow, and the example below shows both.
+
+- An imperative action receives the context as it is at its position in the
+  action list. An action listed before an `assign` sees the old value, and one
+  listed after it sees the new value.
+- Guards for later steps of the same macrostep (an `always` guard or a guard on a
+  raised event) are evaluated during planning, before the imperative actions of
+  earlier steps have run. A guard never sees a side effect of an action that
+  belongs to the same macrostep. Pass data through `assign`, not through
+  variables your actions set.
+
+<include cwd lang="ts" meta='title="plan.ts"'>
+  snippets/concepts/execution-model.ts#plan
+</include>
+
+The log is `guard NEXT: 1`, then `action before assign: 0`, then `action after
+assign: 1`.
+
+`actor.getSnapshot()` inside an action still returns the previous settled
+snapshot. The new one exists only once the macrostep is complete.
+
+The same split applies to a new actor. `createActor` plans the initial step (the
+context factory and entry assignments); `start()` runs its effects. See
+[machines and actors](/docs/concepts/machines-and-actors#lifecycle).
+
+## Causal events
+
+Every action, guard and entry or exit callback receives the event that caused
+its step. During the initial entry that is an `init` event carrying the actor's
+input. Within a macrostep it is the external event, and it stays the same
+object for the entries, exits and `always` transitions that follow, so you can
+use it for tracing. While a raised event is being handled, that raised event is
+the cause, as `handle AUDIT (AUDIT)` shows above.
+
+Callbacks that run outside a direct event handler, such as entry actions, receive
+a union that also includes the `init` event and the done, error and timer events
+of services and delays. Narrow `event.type` before you read a payload.
+
+## Settled snapshots
+
+Subscribers and `getSnapshot()` see only **settled** snapshots: states where no
+eventless transition is enabled and no raised event is waiting. The states the
+machine passed through on the way (`routing` above) never appear. One processed
+event produces exactly one published snapshot, unless it changed nothing
+observable.
+
+"Nothing observable" means the same context object, active states, history,
+completed states, status, output and error, and that the step neither exited
+nor started a state that owns a service or timer. An unhandled event, a
+rejected guard, a forbidden handler and a targetless transition without
+assignment all publish nothing, although their imperative actions still run.
+A self-transition that restarts a service still publishes, because the service
+is new. A new snapshot object therefore always means something changed.
+
+Eventless and raised events cannot loop forever. After 1000 internal steps in
+one macrostep the runtime stops the actor with an error that names the event
+and the active states. The snapshot keeps the last committed value.
+
+## Failures
+
+Guards, assignments and actions are synchronous, and any of them can throw. An
+action that returns a promise is also treated as a failure: the runtime does
+not own work it cannot cancel, so do asynchronous work in a
+[service](/docs/concepts/services-and-effects).
+
+When a guard, assignment or action fails, the actor stops with an **error**
+status. The same applies if the actor fails while starting, for example an
+entry action throws. The runtime does not retry.
+
+<include cwd lang="ts" meta='title="saver.ts"'>
+  snippets/concepts/execution-model.ts#failure
+</include>
+
+Sending `SAVE` to this machine ends the actor in `error`, and the machine
+holds these guarantees:
+
+- **Last committed state.** The snapshot keeps the state and context from
+  before the event. The assignment that ran before the throw is not committed,
+  and neither is `saved` or its entry actions. `snapshot.error` holds the
+  thrown value.
+- **Nothing is rolled back.** The action `write to server` ran before the
+  failure and stays done. The runtime cannot undo a request, a write or an
+  analytics call. If you need compensation, model it as a state.
+- **Resources are released.** The actor releases the services and timers it
+  owns, and events still waiting in the mailbox are discarded.
+- **Subscribers are told.** They receive the error snapshot and then `error`
+  with the thrown value. They do not receive `complete`.
+- **Nobody is silent.** If no subscriber has an `error` callback, the failure
+  is reported to the host (see below), so a stopped machine is never a mystery.
+- **The actor stays failed.** It ignores later events and cannot be restarted.
+
+<Callout type="warn">
+  A failed action does not roll back what earlier actions in the same step
+  already did. Keep actions small and idempotent, and put anything that talks to
+  a server in a service.
+</Callout>
+
+An exception thrown by a subscriber, by an `emit` listener or by an inspection
+callback is different. The actor keeps running, other subscribers still get
+their snapshot, and the exception is reported to the host asynchronously.
+
+### Seeing a failure
+
+A failed actor reports itself unless something handles the failure. If at least
+one subscriber has an `error` callback, that callback is the handler and nothing
+is reported. If none does, the actor reports an `UnhandledActorError` to the
+host: through `globalThis.reportError` where it exists (browsers) and
+`console.error` elsewhere. The error names the machine and the place in the
+definition where the failure happened, for example
+`machine.states.editing.on.SAVE.actions`, and keeps what was thrown as `cause`.
+`snapshot.error` holds the thrown value itself.
+
+<include cwd lang="ts" meta='title="observe-failure.ts"'>
+  snippets/concepts/execution-model.ts#observe-failure
+</include>
+
+Pass `reportError` to `createActor` to send the report to your own logger, or
+to silence it in a test that expects the failure.
+
+### Mutating context fails with an explanation
+
+Context is frozen, so an action or guard that changes it in place throws the
+engine's own `TypeError`, such as `Cannot add property 1, object is not
+extensible`. The runtime wraps that error: its message starts with the path of
+the failing action, says that the context is frozen and tells you to return the
+changes from `assign(...)`. The engine's original error stays available as
+`error.cause`.
+
+<include cwd lang="ts" meta='title="cart.ts"'>
+  snippets/concepts/execution-model.ts#frozen-context
+</include>
+
+Other errors, including a `TypeError` of your own, are passed through as thrown.
+
+## Planning without running
+
+The same planner is available as plain functions. `initialTransition(machine)`
+and `transition(machine, snapshot, event)` return the next snapshot and the list
+of effects it would perform, and they run no actions. Use them to test a
+machine's logic without an actor. `transition` accepts only snapshots that came
+from the same machine, and rejects a snapshot from another.
+
+## What this means for you
+
+- Treat each event as atomic. Subscribers see before and after, never the
+  middle.
+- Do not rely on an action's side effect to influence a guard in the same step.
+  Put the value in context with `assign`.
+- Expect `exit`, then transition actions, then `entry`, and use that order to
+  put cleanup in `exit` and setup in `entry`.
+- Send events from subscribers and actions freely: they queue. They run after
+  the current step.
+- Handle risky work in services. An action that throws ends the actor, and
+  nothing it already did is undone.
+
+## Learn more
+
+<Cards>
+  <Card
+    title="Services and effects"
+    href="/docs/concepts/services-and-effects"
+    description="Asynchronous work with cancellation and late-result protection."
+  />
+  <Card
+    title="Testing machines"
+    href="/docs/guides/testing"
+    description="Pure transitions, injected clocks and controlled services."
+  />
+  <Card
+    title="Inspection"
+    href="/docs/concepts/inspection"
+    description="Record every guard, transition and snapshot of a step."
+  />
+  <Card
+    title="Boundaries"
+    href="/docs/concepts/boundaries"
+    description="What the runtime does not guarantee."
+  />
+</Cards>

@@ -1,0 +1,65 @@
+{
+  "name": "@relayweave/statecharts",
+  "version": "0.0.0",
+  "private": false,
+  "description": "Independent typed statechart runtime",
+  "keywords": [
+    "actor",
+    "finite-state-machine",
+    "state-machine",
+    "statechart",
+    "typescript"
+  ],
+  "homepage": "https://github.com/relayweave/statechartsjs/tree/main/packages/statecharts#readme",
+  "bugs": {
+    "url": "https://github.com/relayweave/statechartsjs/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Ben Sutherland",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/relayweave/statechartsjs.git",
+    "directory": "packages/statecharts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./verification": {
+      "types": "./dist/verification.d.ts",
+      "import": "./dist/verification.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "bench": "tsc -p tsconfig.build.json && node bench/runtime.mjs",
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "node ../../tooling/fs.mjs rm dist coverage \"*.tgz\"",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "package:check": "publint && attw --pack . --profile esm-only --format ascii",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && node node_modules/typescript-5/bin/tsc --noEmit"
+  },
+  "devDependencies": {
+    "@relayweave/typescript-config": "workspace:*",
+    "@relayweave/vitest-config": "workspace:*",
+    "typescript-5": "npm:typescript@5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

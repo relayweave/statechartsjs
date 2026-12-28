@@ -1,0 +1,51 @@
+{
+  "name": "@relayweave/statechartsjs",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/relayweave/statechartsjs.git"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "check": "turbo run check",
+    "check:affected": "node tooling/turbo-affected.mjs check",
+    "verify:affected": "turbo run lint format && node tooling/turbo-affected.mjs typecheck test",
+    "clean": "turbo run clean && node tooling/fs.mjs rm node_modules",
+    "dev": "turbo run dev",
+    "format": "oxfmt --check .",
+    "format:fix": "oxfmt .",
+    "lint": "oxlint --deny-warnings .",
+    "lint:fix": "oxlint --fix .",
+    "quality": "turbo run lint format",
+    "quality:fix": "turbo run format:fix",
+    "package:check": "turbo run package:check",
+    "prepare": "node tooling/install-hooks.mjs",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "check:statecharts": "statecharts check",
+    "verify:artifacts": "tsx tooling/verify-artifacts/src/index.ts",
+    "verify:artifacts:minimum": "tsx tooling/verify-artifacts/src/index.ts --profile minimum"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@relayweave/statecharts-cli": "workspace:*",
+    "@stylistic/eslint-plugin": "^6.1.0",
+    "@types/node": "^26.6.12",
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "publint": "^0.3.22",
+    "tsx": "^4.23.16",
+    "turbo": "^2.11.17",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=11"
+  },
+  "packageManager": "pnpm@11.9.0"
+}

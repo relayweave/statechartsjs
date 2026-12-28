@@ -1,0 +1,7 @@
+{
+  "packages/statecharts": "0.0.0",
+  "packages/statecharts-react": "0.0.0",
+  "packages/statecharts-query": "0.0.0",
+  "packages/statecharts-cli": "0.0.0",
+  "packages/statecharts-explorer": "0.0.0"
+}

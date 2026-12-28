@@ -1,0 +1,117 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "import", "vitest", "oxc"],
+  "jsPlugins": ["@stylistic/eslint-plugin"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "@stylistic/padding-line-between-statements": [
+      "error",
+      {
+        "blankLine": "always",
+        "prev": ["const", "let", "var"],
+        "next": "*"
+      },
+      {
+        "blankLine": "any",
+        "prev": ["const", "let", "var"],
+        "next": ["const", "let", "var"]
+      },
+      {
+        "blankLine": "always",
+        "prev": "*",
+        "next": ["if", "for", "while", "switch", "try", "return", "throw"]
+      },
+      {
+        "blankLine": "always",
+        "prev": "block-like",
+        "next": "*"
+      }
+    ],
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "no-underscore-dangle": ["warn", { "allow": ["_splat"] }]
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/.turbo/**",
+    "**/.DS_Store",
+    "**/.output/**",
+    "**/.nitro/**",
+    "**/.tanstack/**",
+    "**/routeTree.gen.ts"
+  ],
+  "overrides": [
+    {
+      "files": ["**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
+      "env": {
+        "vitest": true
+      },
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "setTimeout",
+            "message": "Real timers make tests timing-dependent. Inject a Clock or await the promise the code exposes."
+          },
+          {
+            "name": "setInterval",
+            "message": "Real timers make tests timing-dependent. Inject a Clock or await the promise the code exposes."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@testing-library/react",
+                "importNames": ["waitFor", "waitForElementToBeRemoved"],
+                "message": "Polling depends on timing. Await the async boundary inside act instead."
+              }
+            ]
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "vi",
+            "property": "useFakeTimers",
+            "message": "Inject a Clock or FrameScheduler instead. Only tests of the default native clock may fake timers."
+          },
+          {
+            "object": "screen",
+            "property": "findByRole",
+            "message": "findBy* polls with a timeout. Await the async boundary inside act, then use getBy*."
+          },
+          {
+            "object": "screen",
+            "property": "findByText",
+            "message": "findBy* polls with a timeout. Await the async boundary inside act, then use getBy*."
+          },
+          {
+            "object": "screen",
+            "property": "findByLabelText",
+            "message": "findBy* polls with a timeout. Await the async boundary inside act, then use getBy*."
+          },
+          {
+            "object": "screen",
+            "property": "findAllByRole",
+            "message": "findBy* polls with a timeout. Await the async boundary inside act, then use getBy*."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/statecharts/test/clock-regressions.test.ts",
+        "packages/statecharts/test/wait-for.test.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}

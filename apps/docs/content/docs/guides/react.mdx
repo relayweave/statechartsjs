@@ -1,0 +1,245 @@
+---
+title: Use machines in React
+description: Own an actor in a component, share it with selectors, render on the server, and restore it from a checkpoint.
+---
+
+Use this guide to run a machine inside React components. The adapter has three
+hooks: `useMachine` owns an actor and returns its snapshot, `useActorRef` owns
+an actor without subscribing, and `useSelector` subscribes to any actor and
+re-renders only when what you select changes. The core package stays free of
+React; the adapter calls only its public actor API.
+
+All samples use this machine. Its `announce` action writes `document.title`, so
+you can see when the actor runs its entry actions:
+
+<include cwd lang="ts" meta='title="stepper.ts"'>
+  snippets/guides/react.tsx#machine
+</include>
+
+Define machines at module scope, as above. A component keeps the first machine
+it receives, and its actor, for its whole life. When a machine depends on props
+or on something you create at runtime, build it once per component with
+`useState(() => …)` or `useMemo`, as `Limited` does:
+
+<include cwd lang="tsx" meta='title="Limited.tsx"'>
+  snippets/guides/react.tsx#own-machine
+</include>
+
+Creating the machine in the render body is the mistake to avoid: every render
+makes a new machine object. The hook ignores it and logs a warning in
+development, because the actor would otherwise restart on each render.
+
+<Steps>
+
+<Step>
+
+### Install the adapter
+
+React is a peer dependency.
+
+```npm
+npm install @relayweave/statecharts @relayweave/statecharts-react react
+```
+
+</Step>
+
+<Step>
+
+### Own an actor with `useMachine`
+
+`useMachine(machine, options)` creates an actor for the component, starts it, and
+returns `[snapshot, send, actor]`. The actor stops when the component unmounts.
+
+<include cwd lang="tsx" meta='title="Stepper.tsx"'>
+  snippets/guides/react.tsx#use-machine
+</include>
+
+`snapshot.can({ type: "RESET" })` disables the button while the `hasCount` guard
+would reject the event. `send` is typed by the machine, so a wrong payload is a
+compile error.
+
+<Callout type="warn">
+  Options initialize the actor once. If the `label` prop changes later, the
+  running actor keeps its original input. Give the component a new `key` to
+  start a fresh actor with the new input.
+</Callout>
+
+</Step>
+
+<Step>
+
+### Share an actor and select what each part needs
+
+When several components need the same actor, create it once with `useActorRef`
+and pass it down. Each child calls `useSelector(actor, selector, compare?)`.
+
+<include cwd lang="tsx" meta='title="SteppedPanel.tsx"'>
+  snippets/guides/react.tsx#selectors
+</include>
+
+- `useSelector` compares selections with `Object.is` by default. A selector that
+  returns a number, string or boolean needs nothing else, and `Parity` re-renders
+  only when the value flips between `"even"` and `"odd"`.
+- A selector that returns a new object every time looks different on every
+  snapshot. Pass a third argument, as `Summary` does, to compare by value.
+- An event that changes nothing observable, such as one the state ignores or a
+  rejected guard, publishes no snapshot, so no hook re-renders for it. A
+  published snapshot can still leave your selection equal, for example an
+  `assign` that writes the same count. Your selection decides whether React
+  re-renders for it. The snapshot from `useMachine` changes identity only when
+  something was published; select the values you need when you want finer
+  control.
+- `useSelector` never starts or stops the actor it subscribes to. Unmounting
+  removes only that component's subscription, so you can also pass it an actor
+  you created and started yourself.
+
+</Step>
+
+<Step>
+
+### Know when the actor runs
+
+Creating an actor does not run anything. The hook starts it in a passive effect
+after the component commits, and stops it after the component is removed.
+
+<Mermaid
+  chart={`sequenceDiagram
+  participant R as React
+  participant H as useActorRef
+  participant A as Actor
+  R->>H: render
+  H->>A: createActor (pure, nothing runs)
+  R->>R: commit
+  R->>A: passive effect: start (entry actions, services)
+  R->>A: removed from the tree: stop (after commit)`}
+/>
+
+This gives the behavior you need to rely on:
+
+- **StrictMode.** React renders twice and replays effects in development. The
+  actor still starts once, so entry actions and services run once.
+- **Early events.** An event a child component sends from its own effect runs
+  before the owner's effect starts the actor. It is queued and delivered once
+  the actor starts, so it is not lost.
+- **Replacing the machine.** A component keeps the machine it first received.
+  To start over with a different machine or new input, give the component a new
+  `key`: React unmounts the old component, which stops its actor, and mounts a new
+  one. A different machine object on a later render is ignored and logs a warning
+  in development.
+- **`<Activity>`.** Hiding a subtree keeps its actor, context and running
+  services. Showing it again does not restart services or replay entry actions.
+
+<include cwd lang="tsx" meta='title="Hideable.tsx"'>
+  snippets/guides/react.tsx#visibility
+</include>
+
+</Step>
+
+<Step>
+
+### Render on the server
+
+Hooks read the actor's current snapshot during server rendering. No actor runs
+on the server: entry actions and services wait for the client's passive effect,
+and a hydrating client starts the actor after it commits.
+
+<include cwd lang="tsx" meta='title="server.tsx"'>
+  snippets/guides/react.tsx#server
+</include>
+
+The server output shows the machine's initial context. If you need the page to
+render a later state, restore from a checkpoint in the next step.
+
+</Step>
+
+<Step>
+
+### Handle failures
+
+An actor fails when an action, a guard or a service throws and no transition
+handles it. The actor ends with `status: "error"` and the thrown value in
+`snapshot.error`; later events are ignored. Nothing is thrown during render, so
+React does not show it: the buttons just stop working. The actor does report a
+failure that no subscriber handles to the host (`globalThis.reportError`, else
+`console.error`), which is where you see it in development. Choose where the
+failure goes in your UI.
+
+<include cwd lang="tsx" meta='title="Failures.tsx"'>
+  snippets/guides/react.tsx#errors
+</include>
+
+- To show it in place, select it. `StatusLine` reads `status` and `error` through
+  `useSelector`, and `useMachine` gives you `snapshot.status` directly.
+- To hand it to an error boundary, call `useThrowOnError(actor)` in a component
+  that owns or receives the actor. It throws `snapshot.error` during render, so the
+  nearest boundary renders its fallback, and it counts as the handler, so the
+  actor no longer reports the failure to the host. A boundary reset must create a new
+  actor: change the `key` of the owning component, as `GuardedScreen` does, because
+  a failed actor never recovers.
+- Handle expected failures in the machine instead, with `onError` on the
+  invocation, and keep this for failures you did not plan for.
+
+</Step>
+
+<Step>
+
+### Restore from a checkpoint
+
+Pass a persisted snapshot and a context decoder instead of `input`. The actor
+resumes in the saved state and does not replay entry actions.
+
+<include cwd lang="tsx" meta='title="RestoredStepper.tsx"'>
+  snippets/guides/react.tsx#restore
+</include>
+
+- The decoder runs when the actor is created, and React may create an actor for a
+  render it later discards. Keep the decoder pure and have it validate: a
+  checkpoint is data from outside your code, and TypeScript cannot check it.
+- Options take `input` or a checkpoint, never both. The last function above shows
+  the compile error.
+- Restoring works on the server too. Rendering `RestoredStepper` there shows the
+  saved count.
+- Set a machine `version`: a checkpoint cannot be captured from a machine
+  without one. For how to capture, store and approve restarts of
+  pending services, see [Persist and resume](/docs/guides/persist-and-resume).
+- Reading a checkpoint from `localStorage` inside the component means reading it
+  on every render. Pass a function instead of an options object, as in
+  `useActorRef(machine, () => options)`: it runs once, when the actor is created.
+  [Persist and resume](/docs/guides/persist-and-resume#use-it-in-react) shows the
+  complete recipe, including server rendering and a checkpoint that fails to
+  restore.
+
+</Step>
+
+</Steps>
+
+## Troubleshooting
+
+| Symptom                                         | Cause and fix                                                                                                    |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| A development warning says the machine changed  | The machine is created inside the component. Move it to module scope, or build it once with `useState(() => …)`. |
+| A different machine has no effect               | The component keeps its first machine. Give the component a new `key`.                                           |
+| Buttons stop working, nothing is logged         | The actor failed. Select `status`, or call `useThrowOnError`. See above.                                         |
+| A prop change does not reach the machine        | Options apply once. Send an event, or give the component a new `key`.                                            |
+| A selector component re-renders on every change | It returns a new object. Pass a `compare` function or select primitives.                                         |
+| Server HTML lacks an entry action's effect      | Expected: entry actions run on the client after commit, never on the server.                                     |
+
+## Related
+
+<Cards>
+  <Card
+    title="React reference"
+    href="/docs/reference/react"
+    description="Hook signatures and options."
+  />
+  <Card
+    title="Build a React app"
+    href="/docs/getting-started/first-app"
+    description="A worked app with a save service."
+  />
+  <Card
+    title="Machines and actors"
+    href="/docs/concepts/machines-and-actors"
+    description="Start, stop, status and subscriptions."
+  />
+</Cards>

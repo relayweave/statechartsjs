@@ -1,0 +1,224 @@
+---
+title: TanStack Query
+description: The @relayweave/statecharts-query adapters fromQuery, fromQueryObserver and fromMutation, with options, events, cancellation and error behavior.
+---
+
+`@relayweave/statecharts-query` turns an existing TanStack Query `QueryClient` into services a machine can invoke. It exports three functions and two types. `@tanstack/query-core` `^5.95.2` is a peer dependency, and you pass in the client you already have: any `QueryClient` from 5.95.2 or later is accepted, including the one `useQueryClient()` returns from `@tanstack/react-query`, even when that package uses a different copy of `@tanstack/query-core` than this one. Earlier 5.x clients are not supported: the observers the adapters create call `Query` members that clients before 5.91.2 lack, which fails at runtime as soon as the two copies differ, and 5.91.0 to 5.95.1 ship declarations that import packages they do not depend on. The adapters add no cache, retry or deduplication of their own. For usage, see [TanStack Query](/docs/guides/tanstack-query); for services in general, [Services and effects](/docs/concepts/services-and-effects).
+
+```ts
+import {
+  fromQuery,
+  fromQueryObserver,
+  fromMutation,
+} from "@relayweave/statecharts-query"
+import type {
+  MutationAdapterOptions,
+  QueryClientLike,
+} from "@relayweave/statecharts-query"
+```
+
+| Export                                              | Kind     | Service kind |
+| --------------------------------------------------- | -------- | ------------ |
+| [`fromQuery`](#fromquery)                           | function | promise      |
+| [`fromQueryObserver`](#fromqueryobserver)           | function | callback     |
+| [`fromMutation`](#frommutation)                     | function | promise      |
+| [`MutationAdapterOptions`](#mutationadapteroptions) | type     | n/a          |
+| [`QueryClientLike`](#queryclientlike)               | type     | n/a          |
+
+Each function returns actor logic of the same shape as [`fromPromise`](/docs/reference/core#frompromise) or [`fromCallback`](/docs/reference/core#fromcallback). Use it as `invoke.src` or register it in `setup({ actors })`.
+
+## fromQuery
+
+```ts
+function fromQuery<
+  TQueryFnData,
+  TError = Error,
+  TQueryKey extends QueryKey = QueryKey,
+>(
+  client: QueryClientLike,
+  options: FetchQueryOptions<TQueryFnData, TError, TQueryFnData, TQueryKey>,
+): ActorLogic<TQueryFnData, void, never, TError> & {
+  readonly logicType: "promise"
+}
+```
+
+A promise service that calls `client.fetchQuery(options)` once and completes with the data.
+
+| Parameter | Description                                                                                                                                              |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`  | The [`QueryClient`](#queryclientlike) to fetch through.                                                                                                  |
+| `options` | TanStack's `FetchQueryOptions`: `queryKey`, `queryFn`, `staleTime`, `retry` and the rest. Fixed when you create the service; the service takes no input. |
+
+Behavior:
+
+- Completion: the invoking state's `onDone` receives the data as `event.output`. A query failure becomes the `error` of `onError`; without `onError` it fails the actor.
+- Caching, deduplication, retries and stale-time rules are TanStack's. A second invocation within `staleTime` returns the cached data without calling `queryFn` again.
+- If the invocation was already aborted when the service starts, it throws the signal's reason and does not fetch.
+- Leaving the state aborts the service's signal and drops the result. The adapter does not cancel the fetch that is already in flight; Query owns it.
+- A query failure reaches `onError` with `TError` as the type of `event.error`.
+- The service only reads, so it is marked restart-safe: an actor restored from a checkpoint taken while it was running starts it again without `restore.restartInvocations` approval.
+
+## fromQueryObserver
+
+```ts
+function fromQueryObserver<
+  TQueryFnData,
+  TError = Error,
+  TData = TQueryFnData,
+  TQueryKey extends QueryKey = QueryKey,
+  const Result extends EventObject | undefined = undefined,
+>(
+  client: QueryClientLike,
+  options: QueryObserverOptions<
+    TQueryFnData,
+    TError,
+    TData,
+    TQueryFnData,
+    TQueryKey
+  >,
+  mapResult: (result: QueryObserverResult<TData, TError>) => Result,
+): ActorLogic<void, void, NonNullable<Result>, TError> & {
+  readonly logicType: "callback"
+}
+```
+
+A callback service that holds one `QueryObserver` subscription for as long as the invoking state is active, and sends your events back to the machine.
+
+| Parameter   | Description                                                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`    | The [`QueryClient`](#queryclientlike) to observe.                                                                                                                           |
+| `options`   | TanStack's `QueryObserverOptions`.                                                                                                                                          |
+| `mapResult` | Called with the observer's current result when the service starts, then with every later result. Return an event to send it to the machine, or `undefined` to send nothing. |
+
+Behavior:
+
+- Results that are the same object as the previous one are skipped. `mapResult` sees each distinct result once.
+- The returned event type must belong to the machine's event union; the types enforce it.
+- The service never completes, so `onDone` does not fire. It ends when the state is exited or the actor stops.
+- When the signal aborts, the observer is unsubscribed and destroyed, and later results are ignored. A signal that is already aborted at start does nothing.
+- If `mapResult` throws, the observer is disposed and the error is reported through the service's error channel: the state's `onError` runs, or the actor fails without one.
+- Mounting an observer can start a fetch, as in any TanStack observer.
+- The service only reads, so it is marked restart-safe: a restored actor restarts it without `restore.restartInvocations` approval, and `mapResult` receives the current result again.
+- If the machine does not declare the event type `mapResult` returns, the invocation is a type error that names it: `Declare 'X' in setup({ events })`. Declare the event there.
+
+## fromMutation
+
+```ts
+// Overloads: a client that is this copy's `QueryClient` first, then any
+// `QueryClientLike` (a client from another copy of query-core).
+function fromMutation<
+  TData,
+  TError = Error,
+  TVariables = void,
+  TContext = unknown,
+  const TMapResult extends EventObject | undefined = undefined,
+  const TInvalidationEvent extends EventObject = never,
+>(
+  client: QueryClient,
+  options: MutationAdapterOptions<
+    TData,
+    TError,
+    TVariables,
+    TContext,
+    TMapResult,
+    TInvalidationEvent,
+    QueryClient
+  >,
+): MutationService
+function fromMutation<
+  TData,
+  TError = Error,
+  TVariables = void,
+  TContext = unknown,
+  const TMapResult extends EventObject | undefined = undefined,
+  const TInvalidationEvent extends EventObject = never,
+  TClient extends QueryClientLike = QueryClientLike,
+>(
+  client: TClient,
+  options: MutationAdapterOptions<
+    TData,
+    TError,
+    TVariables,
+    TContext,
+    TMapResult,
+    TInvalidationEvent,
+    TClient
+  >,
+): MutationService
+
+// MutationService, for these type arguments:
+type MutationService = ActorLogic<
+  TData,
+  TVariables,
+  NonNullable<TMapResult> | TInvalidationEvent,
+  TError
+> & {
+  readonly logicType: "promise"
+}
+```
+
+A promise service that runs one mutation through a `MutationObserver`. The invocation's `input` is the mutation's variables. It completes with the mutation's data.
+
+### MutationAdapterOptions
+
+```ts
+type MutationAdapterOptions<
+  TData,
+  TError,
+  TVariables,
+  TContext,
+  TMapResult,
+  TInvalidationEvent,
+  TClient extends QueryClientLike = QueryClientLike,
+> = {
+  readonly mutation: MutationObserverOptions<
+    TData,
+    TError,
+    TVariables,
+    TContext
+  >
+  readonly mapResult?: (
+    result: MutationObserverResult<TData, TError, TVariables, TContext>,
+  ) => TMapResult
+} & (
+  | { readonly invalidate?: undefined; readonly onInvalidationError?: never }
+  | {
+      readonly invalidate: (
+        client: TClient,
+        data: TData,
+        variables: TVariables,
+      ) => void | PromiseLike<void>
+      readonly onInvalidationError: (error: unknown) => TInvalidationEvent
+    }
+)
+```
+
+| Field                 | Description                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mutation`            | TanStack's `MutationObserverOptions`: `mutationFn`, `retry`, `onSuccess` and the rest. Retry is Query's: the default is no retry unless you set one.                                                                                                                                                                                                                                          |
+| `mapResult`           | Optional. Called for each update of the observer after the mutation starts: `pending`, then `success` or `error`. The initial `idle` result is not delivered. Return an event to send it to the machine, or `undefined`.                                                                                                                                                                      |
+| `invalidate`          | Optional. Runs after the mutation succeeds, with the client you passed (typed as your own client), the data and the variables. Use it to invalidate queries. When you write explicit type arguments and pass a client from another copy of `@tanstack/query-core`, the callback sees only the members `QueryClientLike` names unless you give the client's type as the seventh type argument. |
+| `onInvalidationError` | Required with `invalidate`, forbidden without it. Turns a failure of `invalidate` into an event sent to the machine.                                                                                                                                                                                                                                                                          |
+
+Behavior:
+
+- Completion: `onDone` receives the mutation data as `event.output`. A failed mutation becomes the `error` of `onError`.
+- A failure in `invalidate` is not a mutation failure. The service still completes with the data, and the machine also receives the event from `onInvalidationError`. Nothing is rolled back.
+- If the invocation was already aborted at start, the service throws the signal's reason and the mutation is never created.
+- Leaving the state while the mutation is running detaches the observer, so `mapResult` events stop, and the service's result is dropped. The adapter does not cancel or roll back the mutation: the server may still apply it. Query owns that lifecycle.
+- If `mapResult` throws, the observer is detached and the error is reported through the service's error channel. The mutation is not cancelled.
+- A checkpoint records only the variables. Restoring one re-runs the mutation when you approve; see [Checkpoints](/docs/reference/checkpoints#restoreoptions).
+
+## QueryClientLike
+
+```ts
+type QueryClientLike = {
+  readonly fetchQuery: (...args: never[]) => unknown
+  readonly getQueryCache: (...args: never[]) => unknown
+  readonly getMutationCache: (...args: never[]) => unknown
+  readonly defaultQueryOptions: (...args: never[]) => unknown
+  readonly defaultMutationOptions: (...args: never[]) => unknown
+}
+```
+
+The members of a TanStack Query v5 `QueryClient` the adapters call, and the type of the `client` parameter of `fromQuery` and `fromQueryObserver`. Any `QueryClient` from 5.95.2 or later satisfies it. The class is not named because two copies of `@tanstack/query-core` declare two `QueryClient` classes that TypeScript never treats as the same type, which happens when `@tanstack/react-query` brings its own copy. `fromMutation` passes `invalidate` the client you gave it, under its own type.

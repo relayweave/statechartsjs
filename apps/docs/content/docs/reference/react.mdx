@@ -1,0 +1,121 @@
+---
+title: React
+description: The @relayweave/statecharts-react hooks useActorRef, useSelector, useMachine and useThrowOnError, with signatures, lifetime rules and options.
+---
+
+`@relayweave/statecharts-react` binds actors to React components. It exports four hooks and three helper types, and nothing else. React is a peer dependency (`^18.0.0 || ^19.0.0`), and the declarations need TypeScript 5.5 or later. For usage, see the [React guide](/docs/guides/react); for the actor API the hooks wrap, see [Actor and snapshot](/docs/reference/actor-and-snapshot).
+
+```ts
+import {
+  useActorRef,
+  useSelector,
+  useMachine,
+  useThrowOnError,
+} from "@relayweave/statecharts-react"
+import type {
+  Selector,
+  Equality,
+  OwnedActorOptions,
+} from "@relayweave/statecharts-react"
+```
+
+| Export                                | Kind | Owns the actor |
+| ------------------------------------- | ---- | -------------- |
+| [`useActorRef`](#useactorref)         | hook | Yes            |
+| [`useMachine`](#usemachine)           | hook | Yes            |
+| [`useSelector`](#useselector)         | hook | No             |
+| [`useThrowOnError`](#usethrowonerror) | hook | No             |
+| [`Selector`](#helper-types)           | type | n/a            |
+| [`Equality`](#helper-types)           | type | n/a            |
+| [`OwnedActorOptions`](#helper-types)  | type | n/a            |
+
+## useActorRef
+
+```ts
+function useActorRef<C, E, I, O, Em, P extends string = string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  ...options: undefined extends I
+    ? [options?: OwnedActorOptions<I, C>]
+    : [options: OwnedActorOptions<I, C>]
+): Actor<C, E, I, O, Em, P>
+```
+
+Creates an actor for the component, starts it, and stops it when the component is removed. Returns the actor. The component does not re-render when the actor changes; read state with [`useSelector`](#useselector).
+
+| Parameter | Description                                                                                                                                                                                                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine` | The machine. The component keeps the first machine it receives; see the lifetime rules.                                                                                                                                                                                                         |
+| `options` | [`ActorOptions`](/docs/reference/actor-and-snapshot#actoroptions) (`input`) or `RestoreActorOptions` (`snapshot` with `restore`), plus `clock`, `inspect`, `effects` and `reportError`; or a function that returns either. Required when the machine's input type does not include `undefined`. |
+
+Lifetime rules:
+
+- **Creation.** The actor is created once per component instance and keeps its identity for the component's life. It is created, not started: no action, service or timer runs during render or on the server. With `snapshot` and `restore`, the decoders run at creation, so keep them pure.
+- **The machine is fixed.** The component keeps the first `machine` it received. A different machine object on a later render is ignored, and in development the hook logs one warning that names the cause: usually a machine created in the component body. Define the machine at module scope, or build it once with `useState(() => …)` or `useMemo`. To replace the machine, give the component a new `key`.
+- **Options are read once.** Changing `options` on a later render, including passing a new inline object, does not create a new actor and does not change the existing one. When `options` is a function, it is called once, when the actor is created, so reading and parsing a stored checkpoint there happens once instead of on every render. (In development, StrictMode may call it a second time and discard that result.)
+- **Start.** The actor is started in a passive effect after the component commits. It is started once per actor, so effect re-runs (React Strict Mode, or an `Activity` tree becoming visible again) never restart it or replay entry actions.
+- **Early events.** Events sent to the actor before that effect runs, for example from a child component's effect (child effects run before the owner's), are queued and delivered in order when the actor starts. They are not dropped.
+- **Stop.** When the component is unmounted, the actor is stopped in a microtask after the commit, and only if no committed component still holds it. A component hidden by `Activity` keeps its actor, subscriptions and services.
+- **Server rendering.** The actor is created and its initial snapshot can be read, but it is never started.
+- **Discarded renders.** React may call a render and throw it away. The actor created by an abandoned render is never started and is simply garbage collected; do not put side effects in a `context` factory or in a function passed as `options`.
+
+## useSelector
+
+```ts
+function useSelector<C, E, I, O, Em, P extends string, TSelection>(
+  actor: Actor<C, E, I, O, Em, P>,
+  selector: Selector<Snapshot<C, unknown, O, E, P>, TSelection>,
+  compare?: Equality<TSelection>, // default Object.is
+): TSelection
+```
+
+Subscribes the component to part of an actor's snapshot and returns the selected value. The actor is borrowed: `useSelector` never starts or stops it. Unmounting removes only this component's subscription.
+
+| Parameter  | Description                                                                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor`    | Any actor, from [`useActorRef`](#useactorref), a parent, a context or a module.                                                                                        |
+| `selector` | Derives the value from the snapshot. It runs on each new snapshot, and again when the `selector` or `compare` function identity changes. Keep it pure.                 |
+| `compare`  | Decides whether a new selection equals the previous. Default `Object.is`. When it returns `true`, the previous selection is kept and the component does not re-render. |
+
+The hook is built on `useSyncExternalStore`. During server rendering and hydration it reads the actor's current snapshot. `P` is the machine's state-path type, so `snapshot.matches(...)` in a selector is typed. A selector that returns a new object each time re-renders the component on every published snapshot unless you pass `compare`. Events that publish no snapshot never run the selector. Throws whatever the selector throws.
+
+## useMachine
+
+```ts
+function useMachine<C, E, I, O, Em, P extends string = string>(
+  machine: Machine<C, E, I, O, Em, P>,
+  ...options: undefined extends I
+    ? [options?: ActorOptions<I, C>]
+    : [options: ActorOptions<I, C>]
+): readonly [
+  snapshot: Snapshot<C, unknown, O, E, P>,
+  send: (event: E) => void,
+  actor: Actor<C, E, I, O, Em, P>,
+]
+```
+
+Combines [`useActorRef`](#useactorref) with a `useSelector` that selects the whole snapshot. The component re-renders only when a new snapshot is published. An event that changes nothing observable (unhandled, rejected by a guard, forbidden, or a targetless transition without assignment) keeps the current snapshot and does not re-render it. The `send` function has a stable identity for the life of the actor. The parameters and lifetime rules are those of `useActorRef`. Prefer `useSelector` with a narrow selector when a component needs only part of the state.
+
+## useThrowOnError
+
+```ts
+function useThrowOnError<C, E, I, O, Em, P extends string>(
+  actor: Actor<C, E, I, O, Em, P>,
+): void
+```
+
+Rethrows an actor's failure during render, so the nearest error boundary handles it. An actor fails when an action, guard or service throws and nothing handles it; it ends with `status: "error"` and the thrown value in `snapshot.error`. Call the hook in the component that owns or receives the actor. It never starts or stops the actor.
+
+The hook subscribes to the actor with an `error` callback before the owner starts it, so the failure counts as handled and the actor does not also report it to the host. That includes a failure while the actor starts, and one while React Activity hides the component, because the actor keeps running there and the subscription stays. A failed actor never recovers: reset the boundary by giving the owning component a new `key`, which creates a new actor. To show a failure in place instead of throwing it, select it: `useSelector(actor, (snapshot) => snapshot.status === "error")`.
+
+## Helper types
+
+```ts
+type Selector<TSnapshot, TSelection> = (snapshot: TSnapshot) => TSelection
+type Equality<T> = (previous: T, next: T) => boolean
+type OwnedActorOptions<I, C> =
+  | (ActorOptions<I> & { snapshot?: never; restore?: never })
+  | (RestoreActorOptions<C> & { input?: never })
+  | (() => /* either of the above objects */)
+```
+
+`Selector` is the type of the `selector` argument. `Equality` is the type of `compare`. `OwnedActorOptions` is the type of `useActorRef` and `useMachine` options: the options object, or a function that returns it. A restore object and an `input` are mutually exclusive, so passing both is a type error.

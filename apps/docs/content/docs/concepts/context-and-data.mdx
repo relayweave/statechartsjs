@@ -1,0 +1,175 @@
+---
+title: Context and data
+description: How a machine stores data, how assign changes it, where input and output fit, and where runtime validation is your job.
+---
+
+import { profileMachine } from "@snippets/concepts/context-and-data"
+
+A statechart answers "which state are we in?" **Context** answers "what do we
+know?": the draft title, the cart total, the retry count. Context belongs to one
+[actor](/docs/concepts/machines-and-actors), and only an `assign` action
+changes it. This page covers how to declare context, how to update it, how data
+flows in as **input** and out as **output**, and which guarantees TypeScript
+cannot give you at runtime.
+
+## Declare context in `setup`
+
+You declare the context type in `setup` and its starting value in
+`createMachine`. Each key you change from an action is part of the type.
+
+<include cwd lang="ts" meta='title="profile.ts"'>
+  snippets/concepts/context-and-data.ts#profile
+</include>
+
+Click **RENAME**, **TOGGLE_THEME** and **SAVE**, then **RESET**. Watch which
+keys of the context change each time.
+
+<MachineDemo
+  machine={profileMachine}
+  events={[
+    { type: "RENAME", name: "Grace" },
+    { type: "TOGGLE_THEME" },
+    { type: "SAVE" },
+    { type: "RESET" },
+  ]}
+/>
+
+## Change context with `assign`
+
+`assign` is the only way an action changes context. It runs synchronously and
+produces a **patch**: an object whose keys replace the same keys of the current
+context.
+
+- You can pass a function that receives `{ context, event }` and returns the
+  patch, or a map from keys to values or to functions of the same arguments.
+- The merge is shallow. A key you return replaces the whole value under that
+  key, so a nested object needs `{ ...context.settings, theme: "dark" }`
+  to keep its other fields.
+- Keys you leave out keep their value.
+- Several assignments in one action list run in order. Each sees the result of
+  the one before it.
+- An assignment that returns a promise, or anything other than an object, stops
+  the actor with an error. Assignments cannot be asynchronous. Do asynchronous
+  work in a [service](/docs/concepts/services-and-effects) and assign its result
+  when it completes.
+
+Context factories and the entry actions of the initial states run when you call
+`createActor`: they are pure planning, so the context in the snapshot you get
+from `createActor` already includes their assignments. Imperative actions are
+effects and wait for `start()`.
+
+## Treat context as immutable
+
+Update context by creating new values and never by changing existing ones. The
+types and the runtime both enforce it. `snapshot.context` is typed deeply
+readonly, so TypeScript rejects `snapshot.context.name = "x"` and
+`context.tags.push(...)`. At runtime, plain objects and arrays in context are
+frozen as soon as they enter it: the initial value, every `assign` result and
+restored checkpoint data. A mutation throws a `TypeError`, and the runtime
+rewraps it with the path of the action, a note that the context is frozen and
+the advice to return changes from `assign`. Here is what happens if you try it
+in an action:
+
+<include cwd lang="ts" meta='title="tags.ts"'>
+  snippets/concepts/context-and-data.ts#mutation
+</include>
+
+`ADD_WRONG` is rejected by the compiler. If the type is bypassed, the push
+throws, the actor stops in `status: "error"` and the snapshot you captured
+earlier still holds the old array. After `ADD_RIGHT`, the earlier snapshot also
+still holds the old array, and the new snapshot has a new one. Parts of the
+context you did not change are shared between snapshots, not copied.
+
+<Callout type="warn">
+  Freezing covers plain objects and arrays only, and it happens in place: an
+  object you return from a context factory or `assign` becomes frozen for your
+  own code too. Class instances, `Map`, `Set`, `Date` and functions in context
+  are not frozen, so you must keep them immutable yourself.
+</Callout>
+
+## Each actor owns its context
+
+Two actors created from the same machine never share context.
+
+- **Static context.** A plain object in `createMachine({ context })` is copied
+  for each actor. The copy keeps plain data such as objects, arrays, `Date`,
+  `Map` and `Set`, but would lose class prototypes and cannot hold functions.
+  `createMachine` therefore throws as soon as it sees a function, a symbol or a
+  class instance, names the path of the value and asks for a factory.
+- **Context factory.** `context: ({ input }) => ({ ... })` runs once per actor.
+  Use it for class instances, for values that must differ per actor (an ID, a
+  timestamp) and whenever context depends on input.
+
+<include cwd lang="ts" meta='title="money.ts"'>
+  snippets/concepts/context-and-data.ts#factory
+</include>
+
+## Input and output
+
+**Input** is the data an actor starts with. Declare its type as `input` in
+`setup`, read it in the context factory and pass it to `createActor`. When the
+machine declares required input, TypeScript requires you to pass it.
+
+**Output** is the result a machine hands back when it completes. Declare its
+type as `output` in `setup` and compute it from the final context with an
+`output` function on the machine. The value appears as `snapshot.output` once
+`status` is `"done"`. Before that, and for an actor you stop, `output` is
+`undefined`.
+
+<include cwd lang="ts" meta='title="invoice.ts"'>
+  snippets/concepts/context-and-data.ts#invoice
+</include>
+
+Final states inside the machine can have their own `output` too. It travels in
+the event that tells the parent state it is done. See
+[hierarchy and parallel states](/docs/concepts/hierarchy-and-parallel#final-states-and-done).
+
+## The runtime validation boundary
+
+The types you declare describe what you intend. They are erased at runtime, and
+the runtime does not check data against them. `send` checks only that the event
+is an object with a string `type`. A wrongly shaped payload, typed with `as`
+or arriving from a form, a socket or a stored JSON file, goes straight into your
+actions and guards.
+
+The same applies to `input`. Validate untrusted data where it enters your
+program, then pass the checked value on:
+
+<include cwd lang="ts" meta='title="boundary.ts"'>
+  snippets/concepts/context-and-data.ts#validate
+</include>
+
+Inside the boundary you can rely on the types. Event descriptors such as
+`payload<T>()` only declare the type. They add no checking.
+
+## What this means for you
+
+- Put data that must survive a state change in context. Put "where are we" in
+  states, not in context booleans.
+- Always return new objects and arrays from `assign`. Copy a nested object
+  before you change it.
+- Use a context factory for class instances, and for anything that must differ
+  per actor.
+- Parse untrusted data before it becomes an event, input or restored context.
+  The runtime will not.
+- Read `snapshot.output` only after `status === "done"`.
+
+## Learn more
+
+<Cards>
+  <Card
+    title="Typing machines"
+    href="/docs/guides/typing-machines"
+    description="Declare context, input, output and events with setup."
+  />
+  <Card
+    title="Execution model"
+    href="/docs/concepts/execution-model"
+    description="When assignments apply relative to actions and guards."
+  />
+  <Card
+    title="Persistence"
+    href="/docs/concepts/persistence"
+    description="Context in checkpoints, and decoding it on restore."
+  />
+</Cards>
