@@ -18,7 +18,7 @@
     "@relayweave/statecharts": "workspace:*",
     "@relayweave/statecharts-explorer": "workspace:*",
     "@relayweave/statecharts-query": "workspace:*",
-    "@tanstack/query-core": "5.108.9",
+    "@tanstack/query-core": "5.108.10",
     "@xyflow/react": "^13.1.0",
     "elkjs": "^0.12.2",
     "lucide-react": "^1.94.0",
