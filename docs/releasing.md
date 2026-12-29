@@ -40,26 +40,19 @@ for p in statecharts statecharts-react statecharts-query statecharts-explorer st
 done
 ```
 
+A new version can take a few minutes to appear on the registry; until then `npm view` returns 404 and publishing the same version again is refused. After the first real release is approved, remove the placeholders within npm's 72-hour unpublish window (`npm unpublish "@relayweave/$p@0.0.0-stage"`). Trust is per package, so it survives.
+
 ## Each release
 
 1. Merge conventional pull requests to `main`. release-please keeps one `chore(release): release main` pull request up to date with the next version and changelogs. Until `1.0.0`, a breaking change releases a minor version (`bump-minor-pre-major`).
 2. Merge the release pull request. The `verify` job runs the packed-artifact proof ([`verify-artifacts.yml`](../.github/workflows/verify-artifacts.yml), the same workflow pull requests run) on the current and the minimum supported toolchain; nothing is staged unless it passes. The `stage` job then builds, runs the package checks and stages every package with provenance.
-3. Approve the staged versions:
+3. Approve the staged versions, dependencies first (`statecharts`, `statecharts-react`, `statecharts-query`, `statecharts-explorer`, `statecharts-cli`):
 
    ```sh
    npm stage list @relayweave/statecharts
-   npm stage approve <stage-id> --otp <code>   # once per package
+   npm stage approve <stage-id>   # once per package; asks for two-factor authentication
    ```
 
    Reject a bad stage with `npm stage reject <stage-id>`, fix it and release again.
 
 Never edit versions or `CHANGELOG.md` files by hand.
-
-## After the first release
-
-Remove the statements that the packages are unpublished. Search the repository for `UNRELEASED`; every block is delimited by a start and an end marker:
-
-- the `{/* UNRELEASED ... */}` to `{/* END UNRELEASED */}` blocks in `apps/docs/content/docs/getting-started/index.mdx` and `installation.mdx`;
-- the "Not published yet" notes in the root `README.md` and each `packages/*/README.md` install section (`<!-- UNRELEASED -->` to `<!-- END UNRELEASED -->`);
-- the "pack from a clone" paragraph on the first-app page ("The packages are not on npm yet");
-- the release-status line at the end of the root `README.md`.

@@ -17,6 +17,10 @@ allowBuilds:
   ssh2: false
   workerd: true
 
+# npm shows the README sent with a release, not the one inside the package, and
+# pnpm only sends it when told to.
+embedReadme: true
+
 # `attw` (via @arethetypeswrong/core) drives the TypeScript *JavaScript* compiler
 # API. TypeScript 7 is the native rewrite and no longer exposes that API from its
 # package entry, so attw resolves the workspace's hoisted TS 7 and dies on

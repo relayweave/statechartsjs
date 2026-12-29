@@ -20,9 +20,9 @@ statecharts visualize
 It discovers `*.machine.ts` exports and `*.scenarios.ts` recordings below `./src`
 (configurable in `statecharts.config.json`), records the scenarios, and serves this
 package's prebuilt app on `127.0.0.1`. See the
-[CLI README](../statecharts-cli/README.md#statechart-explorer) for flags,
+[CLI README](https://github.com/relayweave/statechartsjs/blob/main/packages/statecharts-cli/README.md#statechart-explorer) for flags,
 configuration and the trust boundary, and
-[scenarios](../../docs/verification.md#scenarios) for authoring recordings:
+[scenarios](https://github.com/relayweave/statechartsjs/blob/main/docs/verification.md#scenarios) for authoring recordings:
 
 ```ts
 // src/forms/application.scenarios.ts
@@ -113,7 +113,7 @@ or pauses while the canvas or scenario bar has focus. With
 | `./ui/live.css`   | Bundlers         | `ActorInspector` and `StatechartCanvas` styles                                                                   |
 
 `Explorer` renders against an `ExplorerSource`. The CLI app uses the HTTP source;
-the [workbench](../../apps/workbench) embeds the same screen over machines it
+the [workbench](https://github.com/relayweave/statechartsjs/tree/main/apps/workbench) embeds the same screen over machines it
 imports through Vite, using `createExplorerProject` so discovery and analysis are
 identical. Only embedding hosts that offer live tooling set `liveSessionHref`;
 the CLI has no live session.
@@ -140,8 +140,8 @@ height.
 Routes are representative, not exhaustive, and describe graph structure rather
 than executed behavior. The algorithm (configurations, search, costs,
 disruptions, detours and route names) is specified in
-[explorer-analysis.md](../../docs/explorer-analysis.md).
+[explorer-analysis.md](https://github.com/relayweave/statechartsjs/blob/main/docs/explorer-analysis.md).
 
 ## License
 
-[Apache-2.0](LICENSE). The prebuilt app in `dist/app` bundles React, XYFlow, elkjs, Lucide icons and the Geist fonts; their licenses ship in `dist/app/THIRD_PARTY_NOTICES.txt`, generated at build time from the bundled packages.
+[Apache-2.0](https://github.com/relayweave/statechartsjs/blob/main/packages/statecharts-explorer/LICENSE). The prebuilt app in `dist/app` bundles React, XYFlow, elkjs, Lucide icons and the Geist fonts; their licenses ship in `dist/app/THIRD_PARTY_NOTICES.txt`, generated at build time from the bundled packages.

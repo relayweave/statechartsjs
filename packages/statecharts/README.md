@@ -10,26 +10,6 @@ ES2022, Node 22+, TypeScript 5.5+ and modern browsers.
 npm install @relayweave/statecharts
 ```
 
-<!-- UNRELEASED: remove this note when the packages are published to npm. -->
-
-> **Not published yet.** The install above fails with a 404 until the first
-> release. To try the package now, build and pack it in a clone of this repository:
->
-> ```sh
-> git clone https://github.com/relayweave/statechartsjs
-> cd statechartsjs
-> pnpm install && pnpm run build
-> pnpm --filter @relayweave/statecharts pack --pack-destination ~/relayweave-packs
-> ```
->
-> Then, in your own project (not the clone), install the tarball. [Installation](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/installation.mdx) shows how to create a project.
->
-> ```sh
-> npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz
-> ```
-
-<!-- END UNRELEASED -->
-
 The package is ESM-only. In a CommonJS project Node fails with
 `ERR_PACKAGE_PATH_NOT_EXPORTED`; set `"type": "module"` in `package.json`.
 
@@ -115,19 +95,19 @@ changed nothing, so subscribers were not notified.
 
 ## Learn more
 
-The [documentation](../../apps/docs/content/docs) is organised by what you want
+The [documentation](https://github.com/relayweave/statechartsjs/tree/main/apps/docs/content/docs) is organised by what you want
 to do:
 
-- **Learn:** [Installation](../../apps/docs/content/docs/getting-started/installation.mdx),
-  the [quickstart](../../apps/docs/content/docs/getting-started/quickstart.mdx) and
-  a [React app tutorial](../../apps/docs/content/docs/getting-started/first-app.mdx).
-- **Understand:** the [concepts](../../apps/docs/content/docs/concepts/index.mdx)
+- **Learn:** [Installation](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/installation.mdx),
+  the [quickstart](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/quickstart.mdx) and
+  a [React app tutorial](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/first-app.mdx).
+- **Understand:** the [concepts](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/concepts/index.mdx)
   explain states and transitions, actors, context, hierarchy, the execution model,
   services, time, persistence and verification.
-- **Do a task:** [guides](../../apps/docs/content/docs/guides/index.mdx) for typing
+- **Do a task:** [guides](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/guides/index.mdx) for typing
   machines, calling APIs, testing, React, TanStack Query, checkpoints and the
   explorer.
-- **Look it up:** the [reference](../../apps/docs/content/docs/reference/index.mdx)
+- **Look it up:** the [reference](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/reference/index.mdx)
   lists every export, option and field.
 
 ## What the package contains
@@ -177,15 +157,15 @@ to do:
   restored data at the boundary.
 
 Guarantees and exclusions are specified in the repository contracts:
-[capabilities](../../docs/capabilities.md),
-[execution](../../docs/execution-contract.md),
-[persistence](../../docs/persistence.md),
-[inspection](../../docs/inspection.md),
-[verification](../../docs/verification.md) and
-[edge cases](../../docs/edge-cases.md). See the
-[HTTP save pilot](../../examples/services/src/http-pilot.ts) for retry and resume
+[capabilities](https://github.com/relayweave/statechartsjs/blob/main/docs/capabilities.md),
+[execution](https://github.com/relayweave/statechartsjs/blob/main/docs/execution-contract.md),
+[persistence](https://github.com/relayweave/statechartsjs/blob/main/docs/persistence.md),
+[inspection](https://github.com/relayweave/statechartsjs/blob/main/docs/inspection.md),
+[verification](https://github.com/relayweave/statechartsjs/blob/main/docs/verification.md) and
+[edge cases](https://github.com/relayweave/statechartsjs/blob/main/docs/edge-cases.md). See the
+[HTTP save pilot](https://github.com/relayweave/statechartsjs/blob/main/examples/services/src/http-pilot.ts) for retry and resume
 with real I/O.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/relayweave/statechartsjs/blob/main/packages/statecharts/LICENSE)
