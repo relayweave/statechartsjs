@@ -14,25 +14,6 @@ pnpm add -D @relayweave/statecharts-cli       # `statecharts check` and `statech
 
 Packages are ESM-only: in a CommonJS project Node fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so set `"type": "module"` in `package.json`.
 
-<!-- UNRELEASED: remove this note when the packages are published to npm. -->
-
-> **Not published yet.** The commands above fail with a 404 until the first release. To try the packages now, pack them from a clone (see [Installation](apps/docs/content/docs/getting-started/installation.mdx) for the full walkthrough):
->
-> ```sh
-> git clone https://github.com/relayweave/statechartsjs
-> cd statechartsjs
-> pnpm install && pnpm run build
-> pnpm --filter "./packages/*" exec pnpm pack --pack-destination ~/relayweave-packs
-> ```
->
-> Then, in your own project (not this repository), install the tarballs in one command:
->
-> ```sh
-> npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz
-> ```
-
-<!-- END UNRELEASED -->
-
 ### Supported versions
 
 Each minimum is installed and exercised in CI. See [Installation](apps/docs/content/docs/getting-started/installation.mdx#supported-versions) for how it is tested.
@@ -168,8 +149,6 @@ The included check is [`examples/services/src/review.check.ts`](examples/service
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), the [development rules](docs/DEVELOPMENT_RULES.md) and the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
-## License and release status
+## License
 
 Copyright 2026 Ben Sutherland. Licensed under the [Apache License 2.0](LICENSE). The explorer's prebuilt app bundles third-party software listed in `THIRD_PARTY_NOTICES.txt` beside it.
-
-Packages are prepared for npm but not yet published. See [releasing](docs/releasing.md) for how versions are staged and approved.

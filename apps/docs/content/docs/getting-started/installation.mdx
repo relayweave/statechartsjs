@@ -8,35 +8,6 @@ Node 22 or newer and TypeScript 5.5 or newer. The CLI needs Node 24 or newer.
 See [Supported versions](#supported-versions) for every minimum and what it is
 tested against.
 
-{/* UNRELEASED: remove this callout when the packages are published to npm. */}
-
-<Callout type="warn" title="The packages are not on npm yet">
-  `npm install @relayweave/statecharts` currently fails with `404 Not Found`.
-  Until the first release, pack the packages from a clone and install the
-  tarballs instead. Everywhere this page says `npm install <package>`, install
-  the matching tarball.
-
-```sh
-git clone https://github.com/relayweave/statechartsjs
-cd statechartsjs
-pnpm install && pnpm run build
-pnpm --filter "./packages/*" exec pnpm pack --pack-destination ~/relayweave-packs
-```
-
-Then, in your project, install the core package, plus any others you need,
-from the files in `~/relayweave-packs`:
-
-```sh
-npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz
-```
-
-Install packages that depend on each other in one command: every package needs
-the core tarball beside it, and the CLI also needs the explorer tarball.
-
-</Callout>
-
-{/* END UNRELEASED */}
-
 <Steps>
 
 <Step>

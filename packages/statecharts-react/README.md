@@ -8,27 +8,6 @@ Thin React hooks for the public `@relayweave/statecharts` actor API.
 pnpm add @relayweave/statecharts @relayweave/statecharts-react react
 ```
 
-<!-- UNRELEASED: remove this note when the packages are published to npm. -->
-
-> **Not published yet.** The install above fails with a 404 until the first
-> release. To try the packages now, build and pack them in a clone of this repository:
->
-> ```sh
-> git clone https://github.com/relayweave/statechartsjs
-> cd statechartsjs
-> pnpm install && pnpm run build
-> pnpm --filter "./packages/*" exec pnpm pack --pack-destination ~/relayweave-packs
-> ```
->
-> Then, in your own project (not the clone), install the tarballs in one
-> command. [Installation](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/installation.mdx) shows how to create a project.
->
-> ```sh
-> npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz ~/relayweave-packs/relayweave-statecharts-react-[0-9]*.tgz
-> ```
-
-<!-- END UNRELEASED -->
-
 React is a peer dependency. The adapter does not add React to the core runtime.
 
 ## Owned actors
@@ -94,4 +73,4 @@ on the server.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/relayweave/statechartsjs/blob/main/packages/statecharts-react/LICENSE)

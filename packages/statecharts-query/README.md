@@ -9,27 +9,6 @@ Framework-neutral actor services backed by an application-owned
 pnpm add @relayweave/statecharts @relayweave/statecharts-query @tanstack/query-core
 ```
 
-<!-- UNRELEASED: remove this note when the packages are published to npm. -->
-
-> **Not published yet.** The install above fails with a 404 until the first
-> release. To try the packages now, build and pack them in a clone of this repository:
->
-> ```sh
-> git clone https://github.com/relayweave/statechartsjs
-> cd statechartsjs
-> pnpm install && pnpm run build
-> pnpm --filter "./packages/*" exec pnpm pack --pack-destination ~/relayweave-packs
-> ```
->
-> Then, in your own project (not the clone), install the tarballs in one
-> command. [Installation](https://github.com/relayweave/statechartsjs/blob/main/apps/docs/content/docs/getting-started/installation.mdx) shows how to create a project.
->
-> ```sh
-> npm install ~/relayweave-packs/relayweave-statecharts-[0-9]*.tgz ~/relayweave-packs/relayweave-statecharts-query-[0-9]*.tgz @tanstack/query-core
-> ```
-
-<!-- END UNRELEASED -->
-
 In a React app that uses `@tanstack/react-query`, leave out `@tanstack/query-core`
 and pass the client from `useQueryClient()`: the factories accept a
 `QueryClient` from `@tanstack/query-core` 5.95.2 or later, whichever copy of
@@ -99,4 +78,4 @@ arguments. A mapper returning only `undefined` contributes no events to the sour
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/relayweave/statechartsjs/blob/main/packages/statecharts-query/LICENSE)
